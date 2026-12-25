@@ -1,0 +1,19 @@
+#!/bin/sh
+set -eu
+base=$(dirname "$(readlink -f "$0")")
+app="$base/bin"
+# The privileged installer cannot read a user-only FUSE mount. Stage only
+# the first run and service upgrades, with a private directory for this user.
+if ! cmp -s "$app/network.version" "/usr/local/lib/agreevpn/agreevpn-$(id -u).version" || [ ! -S "/run/agreevpn-$(id -u).sock" ]; then
+    cache=${XDG_CACHE_HOME:-"$HOME/.cache"}
+    mkdir -p "$cache"
+    work=$(mktemp -d "$cache/agreevpn-launch.XXXXXXXX")
+    trap 'rm -r -- "$work"' EXIT
+    cp -R "$app" "$work/"
+    app="$work/bin"
+fi
+export LD_LIBRARY_PATH="$base/lib"
+export QT_PLUGIN_PATH="$base/plugins"
+export QML2_IMPORT_PATH="$base/qml"
+export QML_IMPORT_PATH="$base/qml"
+"$app/AgreeVPN" "$@"

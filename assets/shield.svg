@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 260">
  <defs>
-  <radialGradient id="glow"><stop stop-color="#297dff" stop-opacity=".42"/><stop offset="1" stop-color="#276aff" stop-opacity="0"/></radialGradient>
+  <radialGradient id="glow" cx="0.5" cy="0.5" r="0.5"><stop stop-color="#297dff" stop-opacity=".42"/><stop offset="1" stop-color="#276aff" stop-opacity="0"/></radialGradient>
   <linearGradient id="edge" x2=".8" y2="1"><stop stop-color="#fbffff"/><stop offset=".47" stop-color="#a0ddff"/><stop offset="1" stop-color="#3871ff"/></linearGradient>
   <linearGradient id="face" x1=".15" y1="0" x2=".7" y2="1"><stop stop-color="#71cdff"/><stop offset=".43" stop-color="#3986ff"/><stop offset="1" stop-color="#2041c8"/></linearGradient>
   <linearGradient id="glass" x1=".1" x2=".6" y2="1"><stop stop-color="#fff" stop-opacity=".32"/><stop offset="1" stop-color="#8bddff" stop-opacity="0"/></linearGradient>

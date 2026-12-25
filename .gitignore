@@ -13,3 +13,8 @@
 .env
 .env.*
 .DS_Store
+/*.apk
+/*.aab
+/*.pkg
+/*.AppImage
+/*.deb

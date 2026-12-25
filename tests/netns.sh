@@ -1,7 +1,9 @@
 #!/bin/sh
 set -eu
 # Execute from build/. Isolate routes, mounts and resolver from the host.
-exec unshare --user --map-root-user --mount --net --fork sh -eu <<'NETNS'
+set --
+if [ "$(id -u)" != 0 ]; then set -- --user --map-root-user; fi
+exec unshare "$@" --mount --net --fork sh -eu <<'NETNS'
 mount --make-rprivate /
 mount -t tmpfs tmpfs /run
 # Only replace the resolved CLI in this private mount namespace. Xray must
