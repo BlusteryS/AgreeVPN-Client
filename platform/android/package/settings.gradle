@@ -1,0 +1,9 @@
+// QProcess needs an extracted executable in ApplicationInfo.nativeLibraryDir.
+gradle.beforeProject { project ->
+    project.pluginManager.withPlugin('com.android.application') {
+        project.androidComponents.finalizeDsl { dsl ->
+            dsl.packaging.jniLibs.useLegacyPackaging = true
+            dsl.packaging.jniLibs.keepDebugSymbols.add('**/libxray.so')
+        }
+    }
+}

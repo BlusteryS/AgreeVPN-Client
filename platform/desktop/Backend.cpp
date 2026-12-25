@@ -1,0 +1,145 @@
+#include "Backend.h"
+#include <QCoreApplication>
+#include <QFile>
+#include <QNetworkInterface>
+#include <QTimer>
+#ifdef Q_OS_WIN
+#include <windows.h>
+#include <winsvc.h>
+#else
+#include <sys/socket.h>
+#include <unistd.h>
+#endif
+
+namespace {
+QString endpoint() {
+#ifdef Q_OS_WIN
+    return "AgreeVPN.Control";
+#elif defined(Q_OS_MACOS)
+    return "/var/run/com.tindapp.agreevpn.sock";
+#else
+    return QString("/run/agreevpn-%1.sock").arg(getuid());
+#endif
+}
+
+bool systemPeer(qintptr fd) {
+#ifdef Q_OS_WIN
+    ULONG pid = 0;
+    if (!GetNamedPipeServerProcessId(reinterpret_cast<HANDLE>(fd), &pid))
+        return false;
+    auto scm = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT);
+    if (!scm)
+        return false;
+    auto service = OpenServiceW(scm, L"AgreeVPN", SERVICE_QUERY_STATUS);
+    CloseServiceHandle(scm);
+    if (!service)
+        return false;
+    SERVICE_STATUS_PROCESS status{};
+    DWORD size = 0;
+    bool ok = QueryServiceStatusEx(service, SC_STATUS_PROCESS_INFO, reinterpret_cast<LPBYTE>(&status),
+                                   sizeof(status), &size) && status.dwProcessId == pid;
+    CloseServiceHandle(service);
+    return ok;
+#elif defined(Q_OS_MACOS)
+    uid_t uid;
+    gid_t gid;
+    return getpeereid(fd, &uid, &gid) == 0 && uid == 0;
+#else
+    ucred cred{};
+    socklen_t len = sizeof(cred);
+    return getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &cred, &len) == 0 && cred.uid == 0;
+#endif
+}
+#ifdef Q_OS_LINUX
+bool installed() {
+    QFile bundled(QCoreApplication::applicationDirPath() + "/network.version");
+    QFile system(QString("/usr/local/lib/agreevpn/agreevpn-%1.version").arg(getuid()));
+    return QFile::exists(endpoint()) && bundled.open(QFile::ReadOnly) && system.open(QFile::ReadOnly)
+           && bundled.size() == 65 && bundled.readAll() == system.readAll();
+}
+#endif
+}
+
+Backend::Backend() {
+    connect(&peer, &QLocalSocket::connected, this, [this] {
+        if (stopping || !systemPeer(peer.socketDescriptor())) {
+            if (!stopping)
+                emit failed("Не удалось подтвердить сетевую службу.");
+            return;
+        }
+        peer.write(payload + "\n");
+        payload.clear();
+    });
+    connect(&peer, &QLocalSocket::readyRead, this, [this] {
+        while (!stopping && peer.canReadLine()) {
+            const auto response = peer.readLine().trimmed();
+            if (response == "ready")
+                emit running();
+            else if (response == "lost")
+                emit lost();
+            else if (response == "dns-error")
+                emit failed("Не удалось настроить DNS туннеля.");
+            else
+                emit failed("Не удалось запустить TUN. Проверьте сетевую службу.");
+        }
+    });
+    connect(&peer, &QLocalSocket::errorOccurred, this, [this](auto) {
+        if (!stopping)
+            emit failed("Сетевая служба недоступна. Проверьте установку AgreeVPN.");
+    });
+    connect(&peer, &QLocalSocket::disconnected, this, [this] {
+        if (!stopping)
+            emit failed("Сетевая служба остановлена.");
+    });
+#ifdef Q_OS_LINUX
+    connect(&runner, &QProcess::finished, this, [this](int code) {
+        if (stopping)
+            return;
+        if (code != 0 || !installed()) {
+            emit failed("Для установки сетевой службы требуется подтверждение администратора.");
+            return;
+        }
+        peer.connectToServer(endpoint());
+    });
+    connect(&runner, &QProcess::errorOccurred, this, [this](auto error) {
+        if (!stopping && error == QProcess::FailedToStart)
+            emit failed("Для установки требуется polkit.");
+    });
+#endif
+}
+
+Backend::~Backend() { stop(); }
+
+void Backend::start(QByteArray data) {
+    stopping = false;
+    payload = std::move(data);
+#ifdef Q_OS_LINUX
+    if (!QFile::exists("/dev/net/tun")) {
+        emit failed("В системе недоступен TUN.");
+        return;
+    }
+    if (QNetworkInterface::interfaceFromName("agreevpn0").isValid()) {
+        emit failed("Интерфейс AgreeVPN уже занят.");
+        return;
+    }
+    if (!installed()) {
+        if (runner.state() == QProcess::NotRunning)
+            runner.start("/usr/bin/pkexec",{QCoreApplication::applicationDirPath()+"/install-network"});
+        return;
+    }
+#endif
+    peer.connectToServer(endpoint());
+}
+void Backend::stop() {
+    stopping = true;
+    payload.clear();
+    peer.abort();
+}
+void Backend::restart() {
+    if (!stopping)
+        peer.write("restart\n");
+}
+void Backend::switchLocation(QByteArray data) {
+    if (!stopping)
+        peer.write("switch " + data + "\n");
+}

@@ -1,0 +1,23 @@
+<RCC><qresource prefix="/">
+<file>ui/PrimaryButton.qml</file>
+<file>ui/Main.qml</file>
+<file>ui/Home.qml</file>
+<file>assets/icon.png</file>
+<file>assets/power.svg</file>
+<file>assets/shield.svg</file>
+<file>assets/telegram.svg</file>
+<file>assets/vk.svg</file>
+<file>assets/flags/de.svg</file>
+<file>assets/flags/eu.svg</file>
+<file>assets/flags/fi.svg</file>
+<file>assets/flags/nl.svg</file>
+<file>assets/flags/pl.svg</file>
+<file>assets/flags/ru.svg</file>
+<file>assets/flags/se.svg</file>
+<file>assets/flags/us.svg</file>
+<file>ui/LocationRow.qml</file>
+<file>ui/LocationPicker.qml</file>
+<file>assets/user.svg</file>
+<file>assets/check.svg</file>
+<file>assets/next.svg</file>
+</qresource></RCC>

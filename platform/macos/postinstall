@@ -1,0 +1,19 @@
+#!/bin/sh
+set -eu
+# Package payload is installed root:wheel with its private Qt frameworks.
+base=/Library/PrivilegedHelperTools/AgreeVPN
+plist=/Library/LaunchDaemons/com.tindapp.agreevpn.plist
+uid=$(/usr/bin/stat -f %u /dev/console)
+[ "$uid" -ge 501 ] || exit 1
+for file in agreevpn-helper xray; do
+    binary="$base/Contents/MacOS/$file"
+    [ -x "$binary" ] && [ "$(/usr/bin/stat -f %u "$binary")" = 0 ] || exit 1
+    /usr/bin/codesign --verify --strict "$binary"
+done
+if /bin/launchctl print system/com.tindapp.agreevpn >/dev/null 2>&1; then
+    /bin/launchctl bootout system/com.tindapp.agreevpn
+fi
+umask 022
+/usr/bin/sed "s/@UID@/$uid/g" "$(dirname "$0")/com.tindapp.agreevpn.plist" > "$plist"
+/usr/bin/plutil -lint "$plist"
+/bin/launchctl bootstrap system "$plist"

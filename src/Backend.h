@@ -1,0 +1,33 @@
+#pragma once
+#include <QLocalSocket>
+#include <QObject>
+#include <QProcess>
+
+class Backend final : public QObject {
+    Q_OBJECT
+  public:
+    Backend();
+    ~Backend() override;
+    void start(QByteArray data);
+    void stop();
+    void restart();
+    void switchLocation(QByteArray data);
+  signals:
+    void running();
+    void lost();
+    void failed(QString reason);
+
+  private:
+    QProcess runner;
+#ifdef Q_OS_ANDROID
+    int vpnFd = -1;
+    int session = 0;
+    int launchId = 0;
+    void attach(int fd);
+#endif
+    QByteArray payload;
+    bool stopping = false;
+#ifndef Q_OS_ANDROID
+    QLocalSocket peer;
+#endif
+};

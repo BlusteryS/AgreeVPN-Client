@@ -1,0 +1,15 @@
+/build*/
+*.user
+/platform/android/cores/
+/dist/
+/android-build/
+*.log
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.pem
+*.key
+.env
+.env.*
+.DS_Store

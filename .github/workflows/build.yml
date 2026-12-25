@@ -1,0 +1,99 @@
+name: Build AgreeVPN
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+env:
+  QT_VERSION: '6.10.3'
+
+jobs:
+  build:
+    name: ${{ matrix.label }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {label: Linux-x64, runner: ubuntu-24.04, target: linux}
+          - {label: Linux-arm64, runner: ubuntu-24.04-arm, target: linux}
+          - {label: Windows-x64, runner: windows-2022, target: windows}
+          - {label: macOS-arm64, runner: macos-15, target: macos}
+          - {label: macOS-x64, runner: macos-15-intel, target: macos}
+          - {label: Android-arm64, runner: ubuntu-24.04, target: android, abi: arm64-v8a, qtarch: android_arm64_v8a}
+          - {label: Android-x64, runner: ubuntu-24.04, target: android, abi: x86_64, qtarch: android_x86_64}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Linux dependencies
+        if: matrix.target == 'linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qt6-base-dev qt6-declarative-dev qt6-websockets-dev qt6-svg-dev qt6-qpa-plugins qml6-module-qtquick qml6-module-qtquick-controls qml6-module-qtquick-layouts qml6-module-qtquick-templates qml6-module-qtquick-window qml6-module-qtqml-workerscript libsecret-tools libarchive-tools systemd-resolved
+
+      - name: Configure Visual Studio
+        if: matrix.target == 'windows'
+        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
+        with:
+          arch: x64
+
+      - name: Install desktop Qt
+        if: matrix.target == 'windows' || matrix.target == 'macos'
+        uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06 # v4.5.0
+        with:
+          version: ${{ env.QT_VERSION }}
+          modules: qtwebsockets
+          cache: true
+
+      - name: Install Android Qt
+        if: matrix.target == 'android'
+        uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06 # v4.5.0
+        with:
+          version: ${{ env.QT_VERSION }}
+          target: android
+          arch: ${{ matrix.qtarch }}
+          modules: qtwebsockets
+          extra: --autodesktop
+          cache: true
+
+      - name: Android TLS libraries
+        if: matrix.target == 'android'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: KDAB/android_openssl
+          ref: b71f1470962019bd89534a2919f5925f93bc5779
+          path: build/openssl
+          persist-credentials: false
+
+      - name: Build, test and package Linux
+        if: matrix.target == 'linux'
+        run: platform/linux/ci.sh
+      - name: Build and package Android
+        if: matrix.target == 'android'
+        run: platform/android/ci.sh "${{ matrix.abi }}"
+      - name: Build and package Windows
+        if: matrix.target == 'windows'
+        run: ./platform/windows/build.ps1
+      - name: Build and package macOS
+        if: matrix.target == 'macos'
+        run: platform/macos/build.sh
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: AgreeVPN-${{ matrix.label }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0

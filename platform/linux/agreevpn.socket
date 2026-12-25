@@ -1,0 +1,13 @@
+[Unit]
+Description=AgreeVPN local tunnel control
+
+[Socket]
+ListenStream=/run/agreevpn-@UID@.sock
+SocketUser=@UID@
+SocketMode=0600
+Accept=yes
+MaxConnections=1
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

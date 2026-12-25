@@ -1,0 +1,16 @@
+#!/bin/sh
+set -eu
+PATH=/usr/bin:/bin
+export PATH
+[ "$(id -u)" = 0 ] || exit 1
+case "${PKEXEC_UID:-}" in ''|0|*[!0-9]*) exit 1 ;; esac
+name="agreevpn-$PKEXEC_UID"
+lib=/usr/local/lib/agreevpn
+systemctl disable --now "$name.socket"
+systemctl stop "$name@*.service"
+rm -f -- "/etc/systemd/system/$name.socket" "/etc/systemd/system/$name@.service" "$lib/$name.version"
+systemctl daemon-reload
+if ! ls "$lib"/agreevpn-*.version >/dev/null 2>&1; then
+    rm -f -- "$lib/agreevpn-helper" "$lib/xray"
+    rmdir "$lib"
+fi

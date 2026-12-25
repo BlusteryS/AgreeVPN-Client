@@ -1,0 +1,43 @@
+#include "Account.h"
+#include "Tunnel.h"
+#include <QDir>
+#include <QGuiApplication>
+#include <QIcon>
+#include <QLockFile>
+#include <QQmlApplicationEngine>
+#include <QQmlContext>
+#include <QQuickStyle>
+#include <QStandardPaths>
+
+int main(int argc, char **argv) {
+    QGuiApplication app(argc, argv);
+    app.setApplicationName("AgreeVPN");
+    app.setOrganizationDomain("tindapp.com");
+    app.setOrganizationName("AgreeVPN");
+    app.setWindowIcon(QIcon(":/assets/icon.png"));
+    auto path = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
+    QDir().mkpath(path);
+    QLockFile lock(path + "/app.lock");
+    lock.setStaleLockTime(0);
+    if (!lock.tryLock())
+        return 0;
+    QQuickStyle::setStyle("Basic");
+    Account account;
+    Tunnel tunnel;
+    QObject::connect(&account, &Account::signedOut, &tunnel, &Tunnel::stop);
+    QObject::connect(&app, &QCoreApplication::aboutToQuit, &tunnel, &Tunnel::stop);
+    QQmlApplicationEngine engine;
+    QObject::connect(&engine, &QQmlEngine::warnings, &app, [](const QList<QQmlError> &errors) {
+        for (auto error : errors)
+            fprintf(stderr, "%s\n", qPrintable(error.toString()));
+    });
+    engine.rootContext()->setContextProperty("account", &account);
+    engine.rootContext()->setContextProperty("tunnel", &tunnel);
+    QObject::connect(&engine, &QQmlApplicationEngine::quit, &app, &QGuiApplication::quit);
+    QObject::connect(&account, &Account::connectRequested, &tunnel, &Tunnel::start);
+    engine.load(QUrl("qrc:/ui/Main.qml"));
+    if (engine.rootObjects().isEmpty())
+        return 1;
+    account.start();
+    return app.exec();
+}

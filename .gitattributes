@@ -1,0 +1,6 @@
+* text=auto
+*.sh text eol=lf
+platform/linux/install text eol=lf
+platform/linux/uninstall text eol=lf
+platform/macos/postinstall text eol=lf
+*.png binary
