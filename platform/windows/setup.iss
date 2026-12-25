@@ -19,19 +19,20 @@ Source: "..\..\build\package\*"; DestDir: "{app}"; Flags: recursesubdirs ignorev
 Name: "{autoprograms}\AgreeVPN"; Filename: "{app}\AgreeVPN.exe"
 
 [UninstallRun]
-Filename: "{sys}\sc.exe"; Parameters: "stop AgreeVPN"; Flags: runhidden waituntilterminated
+Filename: "{app}\agreevpn-helper.exe"; Parameters: "--stop"; Flags: runhidden waituntilterminated
 Filename: "{sys}\sc.exe"; Parameters: "delete AgreeVPN"; Flags: runhidden waituntilterminated
 
 [Code]
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   ResultCode: Integer;
+  Helper: String;
 begin
-  if CurStep = ssInstall then
-    Exec(ExpandConstant('{sys}\sc.exe'), 'stop AgreeVPN', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Helper := ExpandConstant('{app}\agreevpn-helper.exe');
+  if (CurStep = ssInstall) and FileExists(Helper) then
+    if not Exec(Helper, '--stop', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) or (ResultCode <> 0) then
+      RaiseException('Could not stop AgreeVPN service. Code ' + IntToStr(ResultCode));
   if CurStep = ssPostInstall then
-    if not Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
-        ExpandConstant('-NoProfile -NonInteractive -File "{app}\install-network.ps1"'), '',
-        SW_HIDE, ewWaitUntilTerminated, ResultCode) or (ResultCode <> 0) then
-      RaiseException('AgreeVPN network service installation failed.');
+    if not Exec(Helper, '--install', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) or (ResultCode <> 0) then
+      RaiseException('Could not install AgreeVPN service. Code ' + IntToStr(ResultCode));
 end;

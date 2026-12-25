@@ -18,7 +18,7 @@ try {
     Get-Content check-results.txt
     if (-not (Select-String -Quiet -Path check-results.txt -SimpleMatch "PASS   : Check::screens()")) { throw "Missing UI test result" }
     Remove-Item Env:QT_QPA_PLATFORM,Env:QT_QUICK_BACKEND
-    Copy-Item -Path AgreeVPN.exe,agreevpn-helper.exe,xray.exe,wintun.dll,../platform/windows/install-network.ps1 -Destination package
+    Copy-Item -Path AgreeVPN.exe,agreevpn-helper.exe,xray.exe,wintun.dll -Destination package
     windeployqt --release --qmldir ../ui --no-translations --compiler-runtime package/AgreeVPN.exe package/agreevpn-helper.exe
     & ./package/xray.exe version
     $oldPath = $env:Path
@@ -37,3 +37,19 @@ try {
 } finally {
     Pop-Location
 }
+
+function Invoke-Installer([string]$Path) {
+    $process = Start-Process -FilePath $Path -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/LOG="install.log"' -PassThru -Wait
+    if ($process.ExitCode -ne 0) {
+        Get-Content install.log -Tail 30
+        throw "Installer exited with $($process.ExitCode)"
+    }
+}
+
+$folder = Join-Path $env:ProgramFiles 'AgreeVPN'
+Invoke-Installer "$PWD/dist/AgreeVPN-Windows-x64.exe"
+if ((Get-Service AgreeVPN).Status -ne 'Running') { throw 'Service is not running' }
+$pipe = [System.IO.Pipes.NamedPipeClientStream]::new('.', 'AgreeVPN.Control', [System.IO.Pipes.PipeDirection]::InOut)
+try { $pipe.Connect(5000) } finally { $pipe.Dispose() }
+Invoke-Installer "$folder/unins000.exe"
+if (Get-Service AgreeVPN -ErrorAction SilentlyContinue) { throw 'Service was not removed' }

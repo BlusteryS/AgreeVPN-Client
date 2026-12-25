@@ -5,6 +5,7 @@
 #include <QWinEventNotifier>
 #include <string>
 
+DWORD configureService(bool install);
 int runSession(QCoreApplication &app, QLocalSocket *pipe);
 namespace {
 wchar_t serviceName[] = L"AgreeVPN";
@@ -111,6 +112,8 @@ void WINAPI serviceMain(DWORD, LPWSTR *) {
 int main(int argc, char **argv) {
     if (argc != 2)
         return 1;
+    if (qstrcmp(argv[1], "--install") == 0) return configureService(true);
+    if (qstrcmp(argv[1], "--stop") == 0) return configureService(false);
     const auto sid = QString::fromLatin1(argv[1]).toStdWString();
     ownerSid = sid.c_str();
     SERVICE_TABLE_ENTRYW services[]{{serviceName, serviceMain}, {nullptr, nullptr}};

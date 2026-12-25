@@ -16,8 +16,8 @@ macx {
 }
 include(core.pri)
 win32 {
-    SOURCES += ../windows/Service.cpp
-    LIBS += -ladvapi32
+    SOURCES += ../windows/Service.cpp ../windows/Install.cpp
+    LIBS += -ladvapi32 -luser32
 }
 
 include(../ci.pri)
