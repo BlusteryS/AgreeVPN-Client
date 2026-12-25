@@ -10,7 +10,8 @@ sdkmanager "platforms;android-36" "build-tools;36.0.0" "ndk;27.2.12479018" >/dev
 platform/prepare.sh "android-$abi"
 mkdir -p build/android dist
 cd build/android
-"$QT_ROOT_DIR/bin/qmake" ../../AgreeVPN.pro CONFIG+=release "ANDROID_ABIS=$abi"
+"$QT_ROOT_DIR/bin/qmake" ../../AgreeVPN.pro CONFIG+=release "ANDROID_ABIS=$abi" \
+    "ANDROID_VERSION_NAME=${APP_VERSION:-1.0.0}" "ANDROID_VERSION_CODE=${GITHUB_RUN_NUMBER:-1}"
 make -j3
 make apk
 apk=android-build/AgreeVPN.apk

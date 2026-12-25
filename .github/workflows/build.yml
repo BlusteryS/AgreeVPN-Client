@@ -37,6 +37,17 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Resolve package version
+        shell: bash
+        run: |
+          version=1.0.0
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$ ]]
+            version=${GITHUB_REF_NAME#v}
+          fi
+          echo "APP_VERSION=$version" >> "$GITHUB_ENV"
+          echo "NUMERIC_VERSION=${version%%-*}" >> "$GITHUB_ENV"
+
       - name: Install Linux dependencies
         if: matrix.target == 'linux'
         run: |
@@ -120,6 +131,8 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$ ]]
-          test "$(find . -type f -name 'AgreeVPN-*' | wc -l)" -eq 9
+          for package in Windows-x64.exe macOS-{arm64,x86_64}.pkg Android-{arm64-v8a,x86_64}-test.apk Linux-{amd64,arm64}.deb Linux-{x86_64,aarch64}.AppImage; do
+            test -s "AgreeVPN-$package"
+          done
           sha256sum AgreeVPN-* > SHA256SUMS
           gh release create "$GITHUB_REF_NAME" --draft --verify-tag --generate-notes --title "AgreeVPN $GITHUB_REF_NAME" AgreeVPN-* SHA256SUMS

@@ -6,15 +6,32 @@ mkdir -p dist
 cd build
 qmake ../platform/desktop/helper.pro -o Makefile.helper CONFIG+=release "QMAKE_APPLE_DEVICE_ARCHS=$arch"
 make -f Makefile.helper -j3
-qmake ../AgreeVPN.pro CONFIG+=release "QMAKE_APPLE_DEVICE_ARCHS=$arch" VERSION=1.0.0
+qmake ../AgreeVPN.pro CONFIG+=release "QMAKE_APPLE_DEVICE_ARCHS=$arch" "VERSION=${NUMERIC_VERSION:-1.0.0}"
 make -j3
 bin=AgreeVPN.app/Contents/MacOS
-macdeployqt AgreeVPN.app -qmldir=../ui -executable="$bin/agreevpn-helper"
+# Qt Quick ships an optional SQL module. Its third-party drivers link
+# to databases that are absent on users' machines and unused by the client.
+(
+    drivers=$(qmake -query QT_INSTALL_PLUGINS)/sqldrivers
+    if [[ -d "$drivers" ]]; then
+        mv "$drivers" ./unused-sqldrivers
+        trap 'mv ./unused-sqldrivers "$drivers"' EXIT
+    fi
+    macdeployqt AgreeVPN.app -qmldir=../ui -executable="$bin/agreevpn-helper" 2>&1 | tee deployment.log
+    if grep -q '^ERROR:' deployment.log; then exit 1; fi
+)
 for name in agreevpn-helper xray AgreeVPN; do
     test -x "$bin/$name"
     lipo "$bin/$name" -verify_arch "$arch"
 done
 codesign --force --deep --sign - AgreeVPN.app
+"$bin/xray" version
+"$bin/AgreeVPN" -platform offscreen &
+pid=$!
+sleep 4
+kill -0 "$pid"
+kill "$pid"
+wait "$pid" || test $? = 143
 ../platform/macos/package.sh AgreeVPN.app "../dist/AgreeVPN-macOS-$arch.pkg"
 pkgutil --payload-files "../dist/AgreeVPN-macOS-$arch.pkg" >payload.txt
 grep -F 'PrivilegedHelperTools/AgreeVPN/Contents/MacOS/agreevpn-helper' payload.txt

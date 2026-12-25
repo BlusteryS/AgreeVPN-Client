@@ -11,8 +11,19 @@ try {
     Copy-Item -Path AgreeVPN.exe,agreevpn-helper.exe,xray.exe,wintun.dll,../platform/windows/install-network.ps1 -Destination package
     windeployqt --release --qmldir ../ui --no-translations --compiler-runtime package/AgreeVPN.exe package/agreevpn-helper.exe
     & ./package/xray.exe version
+    $oldPath = $env:Path
+    try {
+        $env:Path = "$env:SystemRoot\System32;$env:SystemRoot"
+        $client = Start-Process -FilePath "$PWD/package/AgreeVPN.exe" -ArgumentList "-platform", "offscreen" -PassThru
+        if ($client.WaitForExit(5000)) { throw "Packaged client exited with $($client.ExitCode)" }
+        $client.Kill()
+        $client.WaitForExit()
+    } finally {
+        $env:Path = $oldPath
+    }
     $compiler = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6/ISCC.exe'
-    & $compiler ../platform/windows/setup.iss
+    if (-not $env:APP_VERSION) { $env:APP_VERSION = "1.0.0" }
+    & $compiler "/DPackageVersion=$env:APP_VERSION" ../platform/windows/setup.iss
 } finally {
     Pop-Location
 }

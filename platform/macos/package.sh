@@ -10,10 +10,25 @@ trap 'rm -rf "$stage"' EXIT
 helper="$stage/root/Library/PrivilegedHelperTools/AgreeVPN/Contents"
 mkdir -p "$stage/scripts" "$stage/root/Applications" "$helper/MacOS"
 /usr/bin/ditto "$app" "$stage/root/Applications/AgreeVPN.app"
-/usr/bin/ditto "$app/Contents/Frameworks" "$helper/Frameworks"
+# The privileged helper has no UI. Copy only its actual Qt dependencies.
+mkdir -p "$helper/Frameworks"
+copy_frameworks() {
+    otool -L "$1" | awk '/@.*\.framework\// {print $1}' | while read -r dep; do
+        framework=$(printf '%s' "$dep" | sed -E 's|^.*[/]([^/]+\.framework)/.*$|\1|')
+        [ -d "$helper/Frameworks/$framework" ] && continue
+        /usr/bin/ditto "$app/Contents/Frameworks/$framework" "$helper/Frameworks/$framework"
+        copy_frameworks "$helper/Frameworks/$framework/${framework%.framework}"
+    done
+}
+copy_frameworks "$app/Contents/MacOS/agreevpn-helper"
+test -d "$helper/Frameworks/QtCore.framework"
 for name in agreevpn-helper xray; do
     /usr/bin/ditto "$app/Contents/MacOS/$name" "$helper/MacOS/$name"
 done
+# Argument-free execution without a launchd socket must hit the UID guard.
+status=0
+"$helper/MacOS/agreevpn-helper" || status=$?
+test "$status" = 1
 cp "$scripts"/postinstall "$scripts"/com.tindapp.agreevpn.plist "$stage/scripts/"
 set --
 if [ -n "${INSTALLER_IDENTITY:-}" ]; then set -- --sign "$INSTALLER_IDENTITY"; fi

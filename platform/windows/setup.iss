@@ -1,6 +1,6 @@
 [Setup]
 AppName=AgreeVPN
-AppVersion=1.0.0
+AppVersion={#PackageVersion}
 DefaultDirName={autopf}\AgreeVPN
 DisableDirPage=yes
 PrivilegesRequired=admin
