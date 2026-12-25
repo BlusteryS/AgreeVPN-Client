@@ -1,5 +1,6 @@
 #include "Account.h"
 #include "SessionStore.h"
+#include "SubscriptionLink.h"
 #include <QClipboard>
 #include <QDesktopServices>
 #include <QDir>
@@ -17,6 +18,7 @@
 
 namespace {
 const QUrl origin("https://sub.tindapp.com");
+const QByteArray familyPrefix("family:");
 QUrl endpoint(const QString &path) { return origin.resolved(QUrl(path)); }
 QByteArray session(QNetworkAccessManager &api) {
     for (const auto &item : api.cookieJar()->cookiesForUrl(origin))
@@ -73,8 +75,8 @@ Account::Account() : socket(origin.toString()) {
     });
 }
 
-void Account::store(QByteArray cookie) {
-    vault.start([cookie] { SessionStore::save(cookie); });
+void Account::store(QByteArray credential) {
+    vault.start([credential] { SessionStore::save(credential); });
 }
 void Account::start() {
     reset();
@@ -85,10 +87,22 @@ void Account::start() {
             return;
         auto token = reader->result();
         if (token.isEmpty()) {
-            page = "login";
-            emit changed();
+            cancel();
             return;
         }
+        if (token.startsWith(familyPrefix)) {
+            const auto link = SubscriptionLink::parse(origin.toString() + "/" +
+                                                      QString::fromLatin1(token.mid(familyPrefix.size())));
+            if (!link || !link->family) {
+                store({});
+                cancel();
+                return;
+            }
+            memberToken = link->token;
+            dashboard();
+            return;
+        }
+        memberToken.clear();
         QNetworkCookie cookie("agreevpn_session", token);
         cookie.setSecure(true);
         cookie.setHttpOnly(true);
@@ -119,7 +133,7 @@ void Account::fail(QString message) {
     page = "error";
     emit changed();
 }
-void Account::request(QUrl url, Handler done, QByteArray method, bool profile) {
+void Account::request(QUrl url, Handler done, QByteArray method, bool profile, const QByteArray &body) {
     if (!Profile::trusted(url)) {
         fail("Неверный адрес сервиса.");
         return;
@@ -137,7 +151,7 @@ void Account::request(QUrl url, Handler done, QByteArray method, bool profile) {
         req.setRawHeader("X-HWID", deviceId());
         req.setRawHeader("X-Device-Model", platform() + " " + QSysInfo::currentCpuArchitecture().toLatin1());
     }
-    auto *r = method == "POST"     ? api.post(req, QByteArray())
+    auto *r = method == "POST"     ? api.post(req, body)
               : method == "DELETE" ? api.deleteResource(req)
                                    : api.get(req);
     connect(r, &QNetworkReply::readyRead, r, [r] {
@@ -153,12 +167,26 @@ void Account::request(QUrl url, Handler done, QByteArray method, bool profile) {
             done(r);
             return;
         }
+        if (r->url().path() == "/api/auth/token" && (status == 401 || status == 403)) {
+            clearAccount("link", status == 401 ? "Ссылка недействительна. Скопируйте её заново."
+                                               : "Доступ к аккаунту ограничен.");
+            return;
+        }
+        if (profile && !memberToken.isEmpty() && (status == 404 || status == 401)) {
+            store({});
+            clearAccount("link", "Семейная ссылка недействительна или подписка закончилась.");
+            return;
+        }
         if (status == 401) {
             store({});
             cancel();
             return;
         }
         if (profile && status == 403) {
+            if (!memberToken.isEmpty()) {
+                fail("Проверьте лимит устройств семейного профиля у владельца подписки.");
+                return;
+            }
             fail("Проверьте срок подписки и лимит устройств в профиле.");
             return;
         }
@@ -226,6 +254,34 @@ void Account::login(QString platform) {
         },
         "POST");
 }
+void Account::showLinkForm() {
+    clearAccount("link");
+}
+void Account::loginByLink(const QString &input) {
+    if (page != "link")
+        return;
+    const auto link = SubscriptionLink::parse(input);
+    if (!link) {
+        error = "Вставьте полную ссылку подписки с sub.tindapp.com.";
+        emit changed();
+        return;
+    }
+    if (link->family) {
+        memberToken = link->token;
+        dashboard();
+        return;
+    }
+    reset();
+    const auto body = QJsonDocument(QJsonObject{{"token", link->token}}).toJson(QJsonDocument::Compact);
+    request(endpoint("/api/auth/token"), [this](QNetworkReply *reply) {
+        const auto result = QJsonDocument::fromJson(reply->readAll()).object();
+        if (!result["authenticated"].toBool() || session(api).isEmpty()) {
+            fail("Не удалось войти по ссылке.");
+            return;
+        }
+        dashboard();
+    }, "POST", false, body);
+}
 void Account::listen() {
     if (page != "code" || socket.state() != QAbstractSocket::UnconnectedState)
         return;
@@ -253,26 +309,40 @@ void Account::openBot() {
 }
 void Account::openAccount() { QDesktopServices::openUrl(origin); }
 void Account::cancel() {
+    clearAccount("login");
+}
+void Account::clearAccount(const QString &nextPage, const QString &message) {
     connectAfterUpdate = false;
     reset();
     api.setCookieJar(new QNetworkCookieJar(&api));
+    memberToken.clear();
     profiles.clear();
     locations.clear();
     databases.clear();
     assets.clear();
     label.clear();
     index = 0;
-    page = "login";
+    page = nextPage;
+    error = message;
     emit changed();
 }
 void Account::logout() {
     emit signedOut();
-    reset();
     store({});
+    if (session(api).isEmpty()) {
+        cancel();
+        return;
+    }
+    reset();
     request(endpoint("/api/account/session"), [this](QNetworkReply *) { cancel(); }, "DELETE");
 }
 void Account::dashboard() {
     reset();
+    if (!memberToken.isEmpty()) {
+        label = "Семейный профиль";
+        fetchSubscription(endpoint("/" + memberToken));
+        return;
+    }
     store(session(api));
     request(endpoint("/api/account/dashboard"), [this](QNetworkReply *r) {
         auto data = QJsonDocument::fromJson(r->readAll()).object();
@@ -282,22 +352,24 @@ void Account::dashboard() {
             fail("Для подключения нужна активная подписка.");
             return;
         }
-        request(
-            url,
-            [this](QNetworkReply *r) {
-                profiles = Profile::parse(r->readAll());
-                assets = Profile::assets(r->rawHeader("routing"));
-                if (profiles.isEmpty() || assets.size() != 2) {
-                    fail("Не удалось получить локации и правила маршрутизации.");
-                    return;
-                }
-                int hours = qBound(1, r->rawHeader("profile-update-interval").toInt(), 24);
-                refreshAt = QDateTime::currentDateTimeUtc().addSecs(hours * 3600);
-                databases.clear();
-                download(0);
-            },
-            "GET", true);
+        fetchSubscription(url);
     });
+}
+void Account::fetchSubscription(const QUrl &url) {
+    request(url, [this](QNetworkReply *r) {
+        profiles = Profile::parse(r->readAll());
+        assets = Profile::assets(r->rawHeader("routing"));
+        if (profiles.isEmpty() || assets.size() != 2) {
+            fail("Не удалось получить локации и правила маршрутизации.");
+            return;
+        }
+        if (!memberToken.isEmpty())
+            store(familyPrefix + memberToken.toLatin1());
+        int hours = qBound(1, r->rawHeader("profile-update-interval").toInt(), 24);
+        refreshAt = QDateTime::currentDateTimeUtc().addSecs(hours * 3600);
+        databases.clear();
+        download(0);
+    }, "GET", true);
 }
 void Account::download(int i) {
     if (i == assets.size()) {

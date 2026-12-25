@@ -1,4 +1,5 @@
 #include "Account.h"
+#include "SubscriptionLink.h"
 #include "Tunnel.h"
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -183,6 +184,25 @@ void Check::challenge() {
     QCOMPARE(client.property("code").toString().size(), 6);
     client.cancel();
 }
+void Check::links() {
+    auto owner = SubscriptionLink::parse("  https://sub.tindapp.com/abcDEFGHij12_-34/\n");
+    QVERIFY(owner && !owner->family);
+    QCOMPARE(owner->token, QString("abcDEFGHij12_-34"));
+    auto member = SubscriptionLink::parse("https://sub.tindapp.com/0123456789abcdef0123456789abcdef");
+    QVERIFY(member && member->family);
+    QCOMPARE(member->token, QString("0123456789abcdef0123456789abcdef"));
+    for (const auto *invalid : {"", "abcDEFGHij12_-34", "http://sub.tindapp.com/abcDEFGHij12_-34",
+         "https://sub.tindapp.com.example.org/abcDEFGHij12_-34",
+         "https://sub.tindapp.com@other.example/abcDEFGHij12_-34",
+         "https://user@sub.tindapp.com/abcDEFGHij12_-34",
+         "https://sub.tindapp.com:8080/abcDEFGHij12_-34",
+         "https://sub.tindapp.com/api/account/session",
+         "https://sub.tindapp.com/abcDEFGHij12_-34?redirect=example.org",
+         "https://sub.tindapp.com/abcDEFGHij12_-34#other",
+         "https://sub.tindapp.com/abcDEFGHij12_-34%2F",
+         "https://sub.tindapp.com/abcDEFGHij12_-3"})
+        QVERIFY(!SubscriptionLink::parse(invalid));
+}
 void Check::screens() {
     QQuickStyle::setStyle("Basic");
     Account account;
@@ -196,6 +216,26 @@ void Check::screens() {
     QVERIFY(!engine.rootObjects().isEmpty());
     auto window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
     QVERIFY(window);
+    account.setProperty("page", "login");
+    QTest::qWait(100);
+    auto *link = window->findChild<QQuickItem *>("linkLogin");
+    QVERIFY(link);
+    QVERIFY(link->mapToScene({0, link->height()}).y() <= window->height());
+    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                      link->mapToScene({link->width()/2, link->height()/2}).toPoint());
+    QTRY_COMPARE(account.property("page").toString(), QString("link"));
+    auto *field = window->findChild<QQuickItem *>("subscriptionUrl");
+    auto *submit = window->findChild<QQuickItem *>("linkSubmit");
+    QVERIFY(field && submit);
+    QVERIFY(!submit->isEnabled());
+    field->setProperty("text", "https://example.org/invalid");
+    QTRY_VERIFY(submit->isEnabled());
+    QVERIFY(QMetaObject::invokeMethod(submit, "clicked"));
+    QCOMPARE(account.property("page").toString(), QString("link"));
+    QVERIFY(!account.property("error").toString().isEmpty());
+    account.cancel();
+    QCOMPARE(account.property("page").toString(), QString("login"));
+    QVERIFY(account.property("error").toString().isEmpty());
     QVariantList places;
     for (QString name : {"🇪🇺Авто","🇫🇮Финляндия 1","🇫🇮Финляндия 2","🇫🇮Финляндия 3","🇸🇪Швеция 1",
                          "🇩🇪 Германия 1","🇳🇱Нидерланды 1","🇷🇺✨ Белые списки"})
@@ -210,7 +250,7 @@ void Check::screens() {
     account.setProperty("label","Александр");
     account.setProperty("provider", "telegram");
     account.setProperty("code", "123456");
-    for (QString page : {"login", "code", "home", "error"}) {
+    for (QString page : {"login", "link", "code", "home", "error"}) {
         account.setProperty("page", page);
         QTest::qWait(150);
         QVERIFY(window->grabWindow().save(page + ".png"));

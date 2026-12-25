@@ -19,6 +19,8 @@ class Account final : public QObject {
     Account();
     Q_INVOKABLE void start();
     Q_INVOKABLE void login(QString platform);
+    Q_INVOKABLE void showLinkForm();
+    Q_INVOKABLE void loginByLink(const QString &input);
     Q_INVOKABLE void cancel();
     Q_INVOKABLE void openBot();
     Q_INVOKABLE void copyCode();
@@ -35,14 +37,18 @@ class Account final : public QObject {
 
   private:
     using Handler = std::function<void(QNetworkReply *)>;
-    void request(QUrl url, Handler done, QByteArray method = "GET", bool profile = false);
+    void request(QUrl url, Handler done, QByteArray method = "GET", bool profile = false,
+                 const QByteArray &body = {});
     void check();
     void listen();
     void dashboard();
+    void fetchSubscription(const QUrl &url);
     void download(int i);
     void fail(QString message);
     void reset();
-    void store(QByteArray cookie);
+    void clearAccount(const QString &nextPage, const QString &message = {});
+    void store(QByteArray credential);
+    QString memberToken;
     QString page = "busy", error, provider, code, label;
     int index = 0, generation = 0, delay = 750;
     bool checking = false, pending = false;

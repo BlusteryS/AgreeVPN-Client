@@ -57,6 +57,8 @@ ApplicationWindow {
             sourceComponent: switch (account.page) {
             case "login":
                 return login;
+            case "link":
+                return linkForm;
             case "code":
                 return code;
             case "home":
@@ -119,8 +121,8 @@ ApplicationWindow {
             }
             Image {
                 Layout.fillWidth: true
-                Layout.preferredHeight: Math.min(256, frame.height * 0.37, frame.height - 336)
-                Layout.minimumHeight: 95
+                Layout.preferredHeight: Math.min(240, frame.height * 0.35, frame.height - 386)
+                Layout.minimumHeight: 48
                 source: "qrc:/assets/shield.svg"
                 sourceSize: Qt.size(720, 520)
                 fillMode: Image.PreserveAspectFit
@@ -136,7 +138,7 @@ ApplicationWindow {
             }
             Item {
                 Layout.fillHeight: true
-                Layout.minimumHeight: 24
+                Layout.minimumHeight: 12
             }
             PrimaryButton {
                 id: telegramButton
@@ -155,6 +157,91 @@ ApplicationWindow {
                 symbol: "vk"
                 secondary: true
                 onClicked: account.login("vk")
+            }
+            Link {
+                objectName: "linkLogin"
+                text: "Подключить по ссылке"
+                Layout.topMargin: 4
+                onClicked: account.showLinkForm()
+            }
+        }
+    }
+    Component {
+        id: linkForm
+        ColumnLayout {
+            spacing: 12
+            Item {
+                Layout.fillHeight: true
+            }
+            Heading {
+                text: "Вход по ссылке"
+            }
+            Note {
+                text: "Вставьте личную или семейную ссылку на подписку AgreeVPN."
+            }
+            TextField {
+                id: address
+                objectName: "subscriptionUrl"
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                Layout.preferredHeight: 56
+                Layout.topMargin: 4
+                leftPadding: 16
+                rightPadding: pasteButton.width + 12
+                placeholderText: "Ссылка на подписку"
+                placeholderTextColor: "#a6bad6"
+                Accessible.name: placeholderText
+                echoMode: TextInput.Password
+                inputMethodHints: Qt.ImhHiddenText | Qt.ImhNoPredictiveText | Qt.ImhSensitiveData
+                font.pixelSize: 15
+                color: "#f7faff"
+                selectByMouse: true
+                clip: true
+                onAccepted: if (submit.enabled) submit.clicked()
+                background: Rectangle {
+                    radius: 16
+                    color: "#192a42"
+                    border.color: address.activeFocus ? "#5297ff" : "#31455f"
+                }
+                Link {
+                    id: pasteButton
+                    anchors.right: parent.right
+                    anchors.rightMargin: 4
+                    anchors.verticalCenter: parent.verticalCenter
+                    horizontalPadding: 12
+                    text: address.length ? "Очистить" : "Вставить"
+                    onClicked: {
+                        if (address.length)
+                            address.clear()
+                        else
+                            address.paste()
+                    }
+                }
+            }
+            Note {
+                visible: text.length > 0
+                color: "#ffa9ab"
+                text: account.error
+                font.pixelSize: 14
+            }
+            PrimaryButton {
+                id: submit
+                objectName: "linkSubmit"
+                Layout.fillWidth: true
+                enabled: address.text.trim().length > 0
+                opacity: enabled ? 1 : 0.5
+                text: "Войти"
+                onClicked: {
+                    Qt.inputMethod.hide()
+                    account.loginByLink(address.text)
+                }
+            }
+            Link {
+                text: "Другой способ входа"
+                onClicked: account.cancel()
+            }
+            Item {
+                Layout.fillHeight: true
             }
         }
     }

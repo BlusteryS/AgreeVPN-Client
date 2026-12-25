@@ -8,6 +8,7 @@ class Check final : public QObject {
     void probe();
     void endpoint();
     void geo();
+    void links();
     void screens();
     void challenge();
   private:
