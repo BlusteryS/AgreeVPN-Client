@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+set -euo pipefail
+app=com.tindapp.agreevpn
+apk=dist/AgreeVPN-Android-x86_64.apk
+adb install -r "$apk"
+adb logcat -c
+trap 'adb logcat -d -s AndroidRuntime:E Qt:E QtCore:E qt.qml:E libc:F' ERR
+launch() {
+    adb shell am start -W -n "$app/.MainActivity" | grep 'Status: ok'
+    sleep 6
+    adb shell pidof "$app"
+    adb shell dumpsys activity activities | grep -i 'resumed.*com.tindapp.agreevpn'
+}
+launch
+adb shell input keyevent KEYCODE_HOME
+launch
+adb shell am force-stop "$app"
+launch
+unzip -p "$apk" lib/x86_64/libxray.so > build/core-test
+adb push build/core-test /data/local/tmp/agreevpn-core
+adb shell chmod 755 /data/local/tmp/agreevpn-core
+adb shell /data/local/tmp/agreevpn-core version
+printf '%s\n' '{"inbounds":[{"protocol":"tun","settings":{"mtu":1400}}],"outbounds":[{"protocol":"freedom"}]}' |
+    adb shell -T /data/local/tmp/agreevpn-core run -test -config stdin:

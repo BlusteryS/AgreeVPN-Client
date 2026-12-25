@@ -5,15 +5,7 @@ platform/linux/build.sh
     cd build
     qmake6 ../tests/check.pro -o Makefile.check
     make -f Makefile.check -j3
-    # Minimal GeoIP and GeoSite fixtures for documentation-only addresses.
-    python3 - <<'PY'
-from pathlib import Path
-def field(tag, data):
-    return bytes([tag, len(data)]) + data
-for name, record in [('geoip', b'\x0a\x04\xc0\x00\x02\x00\x10\x18'),
-                     ('geosite', b'\x08\x02' + field(18, b'example.test'))]:
-    Path(name+'.dat').write_bytes(field(10, field(10,b'AGREEVPN') + field(18, record)))
-PY
+    python3 ../tests/fixtures.py
     QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software ./check-client
     sudo timeout 28 sh ../tests/netns.sh
 )
@@ -43,4 +35,6 @@ Description: AgreeVPN desktop client
 Depends: libqt6websockets6, libqt6svg6, qt6-qpa-plugins, qt6-wayland, qml6-module-qtquick, qml6-module-qtquick-controls, qml6-module-qtquick-layouts, qml6-module-qtquick-templates, qml6-module-qtquick-window, qml6-module-qtqml-workerscript, libsecret-tools, systemd-resolved, pkexec
 CONTROL
 dpkg-deb --root-owner-group --build "$root" "dist/AgreeVPN-Linux-$arch.deb"
+tar -C "$prefix" -czf "dist/AgreeVPN-Linux-$arch.tar.gz" .
+tar -tzf "dist/AgreeVPN-Linux-$arch.tar.gz" | grep -Fx ./AgreeVPN
 platform/linux/appimage.sh

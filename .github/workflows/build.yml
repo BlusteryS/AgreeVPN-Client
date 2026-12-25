@@ -28,7 +28,7 @@ jobs:
           - {label: Linux-x64, runner: ubuntu-24.04, target: linux}
           - {label: Linux-arm64, runner: ubuntu-24.04-arm, target: linux}
           - {label: Windows-x64, runner: windows-2022, target: windows}
-          - {label: macOS-arm64, runner: macos-15, target: macos}
+          - {label: macOS-arm64, runner: macos-26, target: macos}
           - {label: macOS-x64, runner: macos-15-intel, target: macos}
           - {label: Android-arm64, runner: ubuntu-24.04, target: android, abi: arm64-v8a, qtarch: android_arm64_v8a}
           - {label: Android-x64, runner: ubuntu-24.04, target: android, abi: x86_64, qtarch: android_x86_64}
@@ -47,6 +47,36 @@ jobs:
           fi
           echo "APP_VERSION=$version" >> "$GITHUB_ENV"
           echo "NUMERIC_VERSION=${version%%-*}" >> "$GITHUB_ENV"
+
+      - name: Restore compiler objects
+        if: matrix.target != 'windows'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/agreevpn-ccache
+          key: cxx-v1-${{ matrix.label }}-${{ env.QT_VERSION }}-${{ hashFiles('src/**', 'tests/**', 'platform/**', '*.pro', 'app.qrc', 'ui/**') }}
+          restore-keys: cxx-v1-${{ matrix.label }}-${{ env.QT_VERSION }}-
+      - name: Configure C++ cache
+        if: matrix.target != 'windows'
+        shell: bash
+        run: |
+          if ! command -v ccache >/dev/null; then
+            if [[ "$RUNNER_OS" == macOS ]]; then
+              HOMEBREW_NO_AUTO_UPDATE=1 brew install ccache
+            else
+              sudo apt-get update -qq
+              sudo apt-get install -y --no-install-recommends ccache
+            fi
+          fi
+          echo "CCACHE_DIR=$HOME/.cache/agreevpn-ccache" >> "$GITHUB_ENV"
+          echo "CCACHE_MAXSIZE=160M" >> "$GITHUB_ENV"
+          echo "CCACHE_COMPILERCHECK=content" >> "$GITHUB_ENV"
+          echo "AGREE_COMPILER_CACHE=1" >> "$GITHUB_ENV"
+
+      - name: Cache Gradle dependencies
+        if: matrix.target == 'android'
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
 
       - name: Install Linux dependencies
         if: matrix.target == 'linux'
@@ -101,6 +131,21 @@ jobs:
         if: matrix.target == 'macos'
         run: platform/macos/build.sh
 
+      - name: Configure Android emulator acceleration
+        if: matrix.label == 'Android-x64'
+        run: sudo chown "$(id -u)" /dev/kvm
+      - name: Test release APK on Android
+        if: matrix.label == 'Android-x64'
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          script: tests/android.sh
+      - name: Show cache statistics
+        if: matrix.target != 'windows'
+        run: ccache -s
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: AgreeVPN-${{ matrix.label }}
@@ -110,7 +155,7 @@ jobs:
           compression-level: 0
 
   release:
-    name: Prepare release
+    name: Publish release
     needs: build
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
@@ -124,15 +169,32 @@ jobs:
           pattern: AgreeVPN-*
           merge-multiple: true
           path: files
-      - name: Check distribution and prepare draft
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: source
+          sparse-checkout: platform/android/sign.sh
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Sign release APKs
+        env:
+          ANDROID_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+          ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+        run: source/platform/android/sign.sh
+      - name: Check distribution and publish
         working-directory: files
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
           [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$ ]]
-          for package in Windows-x64.exe macOS-{arm64,x86_64}.pkg Android-{arm64-v8a,x86_64}-test.apk Linux-{amd64,arm64}.deb Linux-{x86_64,aarch64}.AppImage; do
+          for package in Windows-x64.exe macOS-{arm64,x86_64}.{pkg,dmg} Android-{arm64-v8a,x86_64}.apk Linux-{amd64,arm64}.{deb,tar.gz} Linux-{x86_64,aarch64}.AppImage; do
             test -s "AgreeVPN-$package"
           done
+          test "$(find . -type f | wc -l)" -eq 13
           sha256sum AgreeVPN-* > SHA256SUMS
           gh release create "$GITHUB_REF_NAME" --draft --verify-tag --generate-notes --title "AgreeVPN $GITHUB_REF_NAME" AgreeVPN-* SHA256SUMS
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then
+            gh release edit "$GITHUB_REF_NAME" --draft=false --prerelease
+          else
+            gh release edit "$GITHUB_REF_NAME" --draft=false --latest
+          fi

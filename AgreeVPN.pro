@@ -35,3 +35,5 @@ macx {
     core.path = Contents/MacOS
     QMAKE_BUNDLE_DATA += core
 }
+
+include(platform/ci.pri)

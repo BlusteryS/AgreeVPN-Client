@@ -8,6 +8,10 @@ qmake ../platform/desktop/helper.pro -o Makefile.helper CONFIG+=release "QMAKE_A
 make -f Makefile.helper -j3
 qmake ../AgreeVPN.pro CONFIG+=release "QMAKE_APPLE_DEVICE_ARCHS=$arch" "VERSION=${NUMERIC_VERSION:-1.0.0}"
 make -j3
+python3 ../tests/fixtures.py
+qmake ../tests/check.pro -o Makefile.check CONFIG+=release "QMAKE_APPLE_DEVICE_ARCHS=$arch"
+make -f Makefile.check -j3
+QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software ./check-client
 bin=AgreeVPN.app/Contents/MacOS
 # Qt Quick ships an optional SQL module. Its third-party drivers link
 # to databases that are absent on users' machines and unused by the client.

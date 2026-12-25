@@ -8,6 +8,13 @@ try {
     nmake /NOLOGO /F Makefile.helper
     qmake ../AgreeVPN.pro CONFIG+=release CONFIG-=debug_and_release
     nmake /NOLOGO
+    python ../tests/fixtures.py
+    qmake ../tests/check.pro -o Makefile.check CONFIG+=release CONFIG-=debug_and_release
+    nmake /NOLOGO /F Makefile.check
+    $env:QT_QPA_PLATFORM = 'offscreen'
+    $env:QT_QUICK_BACKEND = 'software'
+    & ./check-client.exe
+    Remove-Item Env:QT_QPA_PLATFORM,Env:QT_QUICK_BACKEND
     Copy-Item -Path AgreeVPN.exe,agreevpn-helper.exe,xray.exe,wintun.dll,../platform/windows/install-network.ps1 -Destination package
     windeployqt --release --qmldir ../ui --no-translations --compiler-runtime package/AgreeVPN.exe package/agreevpn-helper.exe
     & ./package/xray.exe version

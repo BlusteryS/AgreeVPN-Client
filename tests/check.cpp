@@ -12,8 +12,17 @@
 #include <QSignalSpy>
 
 #include "check.h"
+#include <QDir>
 #include "../platform/desktop/Policy.h"
 #include <QNetworkProxy>
+
+static QString corePath() {
+#ifdef Q_OS_WIN
+    return QDir::current().absoluteFilePath("xray.exe");
+#else
+    return QDir::current().absoluteFilePath("xray");
+#endif
+}
 
 void Check::probe() {
     ConnectionProbe probe;
@@ -30,7 +39,7 @@ void Check::probe() {
     if (!qEnvironmentVariableIsSet("CHECK_API"))
         return;
     QProcess core;
-    core.start("./xray", {"run", "-config", "stdin:"});
+    core.start(corePath(), {"run", "-config", "stdin:"});
     core.write(QJsonDocument(conf).toJson());
     core.closeWriteChannel();
     QTest::qWait(500);
@@ -56,6 +65,12 @@ void Check::rules() {
     auto inbound = conf["inbounds"].toArray();
     QCOMPARE(inbound.size(), 1);
     QCOMPARE(inbound.first().toObject()["protocol"].toString(), QString("tun"));
+    const auto settings = inbound.first().toObject()["settings"].toObject();
+    QCOMPARE(settings["mtu"].toInt(), 1400);
+    QVERIFY(settings["autoSystemRoutingTable"].toArray().contains("0.0.0.0/1"));
+    QVERIFY(settings["autoSystemRoutingTable"].toArray().contains("128.0.0.0/1"));
+#ifdef Q_OS_LINUX
+    QVERIFY(settings["autoSystemDnsToGateway"].toBool());
     const auto first = conf["routing"].toObject()["rules"].toArray().first().toObject();
     QCOMPARE(first["inboundTag"].toArray().first().toString(), QString("tun-in"));
     QCOMPARE(first["ip"].toArray().first().toString(), QString("172.31.253.2/32"));
@@ -64,6 +79,14 @@ void Check::rules() {
     const auto dns = conf["outbounds"].toArray().last().toObject();
     QCOMPARE(dns["protocol"].toString(), QString("dns"));
     QCOMPARE(dns["tag"], first["outboundTag"]);
+#elif defined(Q_OS_WIN)
+    QCOMPARE(settings["name"].toString(), "AgreeVPN");
+    QVERIFY(settings["autoSystemWfpBlockLeak"].toArray().contains("dns"));
+    QVERIFY(!settings["dns"].toArray().isEmpty());
+#elif defined(Q_OS_MACOS)
+    QVERIFY(!settings.contains("autoSystemDnsToGateway"));
+    QCOMPARE(settings["autoOutboundsInterface"].toString(), "auto");
+#endif
     QVERIFY(Profile::parse(profile.replace("geoip:agreevpn", "geoip:other")).isEmpty());
     QVERIFY(!Profile::trusted(QUrl("https://sub.tindapp.com@untrusted.org/")));
     QVERIFY(!Profile::trusted(QUrl("http://sub.tindapp.com/a")));
@@ -106,7 +129,7 @@ void Check::rules() {
 
 void Check::checkCore(const QJsonObject &conf) {
     QProcess core;
-    core.start("./xray", {"run", "-test", "-config", "stdin:"});
+    core.start(corePath(), {"run", "-test", "-config", "stdin:"});
     core.write(QJsonDocument(conf).toJson());
     core.closeWriteChannel();
     QVERIFY(core.waitForFinished(6000));

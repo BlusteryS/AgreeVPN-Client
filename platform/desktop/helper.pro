@@ -19,3 +19,5 @@ win32 {
     SOURCES += ../windows/Service.cpp
     LIBS += -ladvapi32
 }
+
+include(../ci.pri)
