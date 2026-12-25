@@ -13,7 +13,10 @@ try {
     nmake /NOLOGO /F Makefile.check
     $env:QT_QPA_PLATFORM = 'offscreen'
     $env:QT_QUICK_BACKEND = 'software'
-    & ./check-client.exe
+    & ./check-client.exe -o "check-results.txt,txt"
+    if ($LASTEXITCODE -ne 0) { throw "Qt tests failed with $LASTEXITCODE" }
+    Get-Content check-results.txt
+    if (-not (Select-String -Quiet -Path check-results.txt -SimpleMatch "PASS   : Check::screens()")) { throw "Missing UI test result" }
     Remove-Item Env:QT_QPA_PLATFORM,Env:QT_QUICK_BACKEND
     Copy-Item -Path AgreeVPN.exe,agreevpn-helper.exe,xray.exe,wintun.dll,../platform/windows/install-network.ps1 -Destination package
     windeployqt --release --qmldir ../ui --no-translations --compiler-runtime package/AgreeVPN.exe package/agreevpn-helper.exe

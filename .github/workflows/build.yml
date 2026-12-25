@@ -5,6 +5,11 @@ on:
     tags: ['v*']
   pull_request:
   workflow_dispatch:
+    inputs:
+      release:
+        description: Optional release tag (v1.2.3). Leave empty for a test build.
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -15,6 +20,7 @@ concurrency:
 
 env:
   QT_VERSION: '6.10.3'
+  RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.release || '' }}
 
 jobs:
   build:
@@ -41,9 +47,9 @@ jobs:
         shell: bash
         run: |
           version=1.0.0
-          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
-            [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$ ]]
-            version=${GITHUB_REF_NAME#v}
+          if [[ -n "$RELEASE_TAG" ]]; then
+            [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$ ]]
+            version=${RELEASE_TAG#v}
           fi
           echo "APP_VERSION=$version" >> "$GITHUB_ENV"
           echo "NUMERIC_VERSION=${version%%-*}" >> "$GITHUB_ENV"
@@ -57,20 +63,7 @@ jobs:
           restore-keys: cxx-v1-${{ matrix.label }}-${{ env.QT_VERSION }}-
       - name: Configure C++ cache
         if: matrix.target != 'windows'
-        shell: bash
-        run: |
-          if ! command -v ccache >/dev/null; then
-            if [[ "$RUNNER_OS" == macOS ]]; then
-              HOMEBREW_NO_AUTO_UPDATE=1 brew install ccache
-            else
-              sudo apt-get update -qq
-              sudo apt-get install -y --no-install-recommends ccache
-            fi
-          fi
-          echo "CCACHE_DIR=$HOME/.cache/agreevpn-ccache" >> "$GITHUB_ENV"
-          echo "CCACHE_MAXSIZE=160M" >> "$GITHUB_ENV"
-          echo "CCACHE_COMPILERCHECK=content" >> "$GITHUB_ENV"
-          echo "AGREE_COMPILER_CACHE=1" >> "$GITHUB_ENV"
+        run: platform/compiler-cache.sh
 
       - name: Cache Gradle dependencies
         if: matrix.target == 'android'
@@ -157,7 +150,9 @@ jobs:
   release:
     name: Publish release
     needs: build
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    if: >-
+      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.release != '')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -186,15 +181,18 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$ ]]
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$ ]]
           for package in Windows-x64.exe macOS-{arm64,x86_64}.{pkg,dmg} Android-{arm64-v8a,x86_64}.apk Linux-{amd64,arm64}.{deb,tar.gz} Linux-{x86_64,aarch64}.AppImage; do
             test -s "AgreeVPN-$package"
           done
           test "$(find . -type f | wc -l)" -eq 13
           sha256sum AgreeVPN-* > SHA256SUMS
-          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --generate-notes --title "AgreeVPN $GITHUB_REF_NAME" AgreeVPN-* SHA256SUMS
-          if [[ "$GITHUB_REF_NAME" == *-* ]]; then
-            gh release edit "$GITHUB_REF_NAME" --draft=false --prerelease
+          if [[ "$GITHUB_REF_TYPE" != tag ]]; then
+            gh api "repos/$GH_REPO/git/refs" -f ref="refs/tags/$RELEASE_TAG" -f sha="$GITHUB_SHA" --silent
+          fi
+          gh release create "$RELEASE_TAG" --draft --verify-tag --generate-notes --title "AgreeVPN $RELEASE_TAG" AgreeVPN-* SHA256SUMS
+          if [[ "$RELEASE_TAG" == *-* ]]; then
+            gh release edit "$RELEASE_TAG" --draft=false --prerelease
           else
-            gh release edit "$GITHUB_REF_NAME" --draft=false --latest
+            gh release edit "$RELEASE_TAG" --draft=false --latest
           fi
