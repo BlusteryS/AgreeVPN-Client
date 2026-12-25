@@ -28,6 +28,17 @@ for name in agreevpn-helper xray AgreeVPN; do
     test -x "$bin/$name"
     lipo "$bin/$name" -verify_arch "$arch"
 done
+# qmake can omit CFBundleVersion when the project does not ship a custom plist.
+python3 - "${NUMERIC_VERSION:-1.0.0}" <<'PYTHON'
+import plistlib, sys
+from pathlib import Path
+path = Path("AgreeVPN.app/Contents/Info.plist")
+info = plistlib.loads(path.read_bytes())
+info.update(CFBundleIdentifier="com.tindapp.agreevpn",
+            CFBundleVersion=sys.argv[1], CFBundleShortVersionString=sys.argv[1])
+path.write_bytes(plistlib.dumps(info))
+PYTHON
+plutil -lint AgreeVPN.app/Contents/Info.plist
 codesign --force --deep --sign - AgreeVPN.app
 "$bin/xray" version
 "$bin/AgreeVPN" -platform offscreen &

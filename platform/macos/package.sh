@@ -37,7 +37,7 @@ version=$(/usr/bin/plutil -extract CFBundleVersion raw "$app/Contents/Info.plist
 mkdir -p "$stage/root/Applications"
 /usr/bin/ditto "$app" "$stage/root/Applications/AgreeVPN.app"
 /usr/bin/pkgbuild "$@" --root "$stage/root" --scripts "$stage/scripts" --ownership recommended \
-    --identifier com.tindapp.agreevpn --version "$(/usr/bin/plutil -extract CFBundleVersion raw "$app/Contents/Info.plist")" \
+    --identifier com.tindapp.agreevpn --version "$version" \
     "$destination"
 # The disk image supports Finder drag-to-Applications. Include the same
 # privileged service as a separate installer for first connection.
