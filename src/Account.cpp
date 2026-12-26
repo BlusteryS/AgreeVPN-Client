@@ -3,16 +3,13 @@
 #include "SubscriptionLink.h"
 #include <QClipboard>
 #include <QDesktopServices>
-#include <QDir>
 #include <QFutureWatcher>
 #include <QGuiApplication>
 #include <QJsonDocument>
 #include <QNetworkCookie>
 #include <QNetworkCookieJar>
 #include <QNetworkProxy>
-#include <QSaveFile>
 #include <QSettings>
-#include <QStandardPaths>
 #include <QUuid>
 #include <QtConcurrentRun>
 
@@ -49,6 +46,13 @@ Account::Account() : socket(origin.toString()) {
     api.setProxy(QNetworkProxy::NoProxy);
     socket.setProxy(QNetworkProxy::NoProxy);
     vault.setMaxThreadCount(1);
+    refresh.setSingleShot(true);
+    lifetime.setSingleShot(true);
+    lifetime.setTimerType(Qt::PreciseTimer);
+    connect(&refresh, &QTimer::timeout, this, &Account::dashboard);
+    connect(&lifetime, &QTimer::timeout, this, [this] {
+        rejectAccess("Срок данных подписки истёк. Подключитесь к сети и повторите попытку.");
+    });
     expiry.setSingleShot(true);
     retry.setSingleShot(true);
     connect(&expiry, &QTimer::timeout, this, [this] { fail("Код истёк. Получите новый код."); });
@@ -80,12 +84,13 @@ void Account::store(QByteArray credential) {
 }
 void Account::start() {
     reset();
-    auto *reader = new QFutureWatcher<QByteArray>(this);
-    connect(reader, &QFutureWatcher<QByteArray>::finished, this, [this, reader, g = generation] {
+    using Restore = std::pair<QByteArray, Snapshot>;
+    auto *reader = new QFutureWatcher<Restore>(this);
+    connect(reader, &QFutureWatcher<Restore>::finished, this, [this, reader, g = generation] {
         reader->deleteLater();
         if (g != generation)
             return;
-        auto token = reader->result();
+        auto [token, snapshot] = reader->result();
         if (token.isEmpty()) {
             cancel();
             return;
@@ -99,22 +104,32 @@ void Account::start() {
                 return;
             }
             memberToken = link->token;
-            dashboard();
-            return;
+        } else {
+            memberToken.clear();
+            QNetworkCookie cookie("agreevpn_session", token);
+            cookie.setSecure(true);
+            cookie.setHttpOnly(true);
+            cookie.setPath("/");
+            api.cookieJar()->setCookiesFromUrl({cookie}, origin);
         }
-        memberToken.clear();
-        QNetworkCookie cookie("agreevpn_session", token);
-        cookie.setSecure(true);
-        cookie.setHttpOnly(true);
-        cookie.setPath("/");
-        api.cookieJar()->setCookiesFromUrl({cookie}, origin);
-        check();
+        credential = token;
+        if (snapshot.usable())
+            publish(std::move(snapshot));
+        dashboard();
     });
-    reader->setFuture(QtConcurrent::run(&vault, SessionStore::read));
+    reader->setFuture(QtConcurrent::run(&vault, [] {
+        const auto token = SessionStore::read();
+        return Restore{token, Snapshot::load(token)};
+    }));
 }
-void Account::reset() {
+void Account::reset(bool keepHome) {
     ++generation;
-    page = "busy";
+    incoming = {};
+    refresh.stop();
+    if (!keepHome) {
+        lifetime.stop();
+        page = "busy";
+    }
     error.clear();
     code.clear();
     checking = pending = false;
@@ -127,7 +142,11 @@ void Account::reset() {
     emit changed();
 }
 void Account::fail(QString message) {
-    connectAfterUpdate = false;
+    if (page == "home" && current.usable()) {
+        reset(true);
+        refresh.start(60000);
+        return;
+    }
     reset();
     error = message;
     page = "error";
@@ -141,8 +160,8 @@ void Account::request(QUrl url, Handler done, QByteArray method, bool profile, c
     QNetworkRequest req(url);
     req.setTransferTimeout(15000);
     req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
-    req.setRawHeader("User-Agent",
-                     (profile ? "Happ/4.8.0 AgreeVPN/1.0 (" : "AgreeVPN/1.0 (") + platform() + ")");
+    req.setRawHeader("User-Agent", (profile ? "Happ/4.8.0 AgreeVPN/" AGREE_VERSION " (" :
+                                             "AgreeVPN/" AGREE_VERSION " (") + platform() + ")");
     req.setRawHeader("Accept", profile ? "application/json" : "*/*");
     req.setRawHeader("Origin", origin.toEncoded());
     if (method == "POST")
@@ -182,12 +201,12 @@ void Account::request(QUrl url, Handler done, QByteArray method, bool profile, c
             cancel();
             return;
         }
-        if (profile && status == 403) {
+        if (status == 403 || (profile && (status == 404 || status == 410))) {
             if (!memberToken.isEmpty()) {
-                fail("Проверьте лимит устройств семейного профиля у владельца подписки.");
+                rejectAccess("Проверьте лимит устройств семейного профиля у владельца подписки.");
                 return;
             }
-            fail("Проверьте срок подписки и лимит устройств в профиле.");
+            rejectAccess("Проверьте срок подписки и лимит устройств в профиле.");
             return;
         }
         if (r->error() != QNetworkReply::NoError || status < 200 || status >= 400) {
@@ -287,7 +306,7 @@ void Account::listen() {
         return;
     QNetworkRequest req(QUrl("wss://sub.tindapp.com/api/live"));
     req.setRawHeader("Cookie", "agreevpn_session=" + session(api));
-    req.setRawHeader("User-Agent", "AgreeVPN/1.0");
+    req.setRawHeader("User-Agent", "AgreeVPN/" AGREE_VERSION);
     socket.open(req);
 }
 void Account::copyCode() {
@@ -312,14 +331,11 @@ void Account::cancel() {
     clearAccount("login");
 }
 void Account::clearAccount(const QString &nextPage, const QString &message) {
-    connectAfterUpdate = false;
+    clearCache();
     reset();
     api.setCookieJar(new QNetworkCookieJar(&api));
     memberToken.clear();
-    profiles.clear();
     locations.clear();
-    databases.clear();
-    assets.clear();
     label.clear();
     index = 0;
     page = nextPage;
@@ -327,7 +343,7 @@ void Account::clearAccount(const QString &nextPage, const QString &message) {
     emit changed();
 }
 void Account::logout() {
-    emit signedOut();
+    clearCache();
     store({});
     if (session(api).isEmpty()) {
         cancel();
@@ -336,107 +352,161 @@ void Account::logout() {
     reset();
     request(endpoint("/api/account/session"), [this](QNetworkReply *) { cancel(); }, "DELETE");
 }
+void Account::clearCache() {
+    if (!credential.isEmpty() || !current.profiles.isEmpty()) {
+        emit signedOut();
+        vault.start([] { Snapshot::remove(); });
+    }
+    credential.clear();
+    current = {};
+}
+
+void Account::rejectAccess(QString message) {
+    clearCache();
+    fail(message);
+}
+
 void Account::dashboard() {
-    reset();
+    reset(page == "home" && current.usable());
     if (!memberToken.isEmpty()) {
-        label = "Семейный профиль";
+        incoming.label = "Семейный профиль";
         fetchSubscription(endpoint("/" + memberToken));
         return;
     }
-    store(session(api));
+    const auto token = session(api);
+    if (!token.isEmpty() && token != credential) {
+        credential = token;
+        store(token);
+    }
     request(endpoint("/api/account/dashboard"), [this](QNetworkReply *r) {
-        auto data = QJsonDocument::fromJson(r->readAll()).object();
-        label = data["account"].toObject()["label"].toString();
+        const auto data = QJsonDocument::fromJson(r->readAll()).object();
+        if (data.isEmpty()) {
+            fail("Не удалось загрузить данные подписки.");
+            return;
+        }
+        incoming.label = data["account"].toObject()["label"].toString();
         QUrl url(data["subscription"].toObject()["subscriptionUrl"].toString(), QUrl::StrictMode);
         if (!Profile::trusted(url) || url.path().size() < 2) {
-            fail("Для подключения нужна активная подписка.");
+            rejectAccess("Для подключения нужна активная подписка.");
             return;
         }
         fetchSubscription(url);
     });
 }
+
 void Account::fetchSubscription(const QUrl &url) {
     request(url, [this](QNetworkReply *r) {
-        profiles = Profile::parse(r->readAll());
-        assets = Profile::assets(r->rawHeader("routing"));
-        if (profiles.isEmpty() || assets.size() != 2) {
+        incoming.subscription = r->readAll();
+        incoming.routing = r->rawHeader("routing");
+        const auto now = QDateTime::currentSecsSinceEpoch();
+        incoming.validUntil = now + 86400;
+        for (const auto &part : r->rawHeader("subscription-userinfo").split(';')) {
+            const auto field = part.trimmed();
+            if (field.startsWith("expire=") && field.mid(7).toLongLong() > 0)
+                incoming.validUntil = qMin(incoming.validUntil, field.mid(7).toLongLong());
+        }
+        if (incoming.validUntil <= now) {
+            rejectAccess("Срок подписки истёк.");
+            return;
+        }
+        if (!incoming.parse()) {
             fail("Не удалось получить локации и правила маршрутизации.");
             return;
         }
-        if (!memberToken.isEmpty())
-            store(familyPrefix + memberToken.toLatin1());
-        int hours = qBound(1, r->rawHeader("profile-update-interval").toInt(), 24);
-        refreshAt = QDateTime::currentDateTimeUtc().addSecs(hours * 3600);
-        databases.clear();
-        download(0);
+        incoming.refreshSeconds = qBound(1, r->rawHeader("profile-update-interval").toInt(), 24) * 3600;
+        prepareDatabases();
     }, "GET", true);
 }
-void Account::download(int i) {
-    if (i == assets.size()) {
-        const auto saved = QSettings().value("location").toString();
-        locations.clear();
-        index = 0;
-        for (int n = 0; n < profiles.size(); ++n) {
-            locations.append(profiles[n].location());
-            if (profiles[n].name == saved)
-                index = n;
-        }
-        page = "home";
-        emit changed();
-        if (connectAfterUpdate) {
-            connectAfterUpdate = false;
-            emit connectRequested(payload());
-        }
-        return;
-    }
-    auto file = assets[i];
-    QDir dir(QStandardPaths::writableLocation(QStandardPaths::CacheLocation));
-    dir.mkpath(".");
-    QString path = dir.filePath(file.name);
-    QFile cache(path);
-    if (cache.open(QFile::ReadOnly) && cache.size() < 16 * 1024 * 1024) {
-        auto bytes = cache.readAll();
-        if (file.matches(bytes)) {
-            databases.append(bytes);
-            download(i + 1);
+
+void Account::prepareDatabases() {
+    remaining = incoming.assets.size();
+    incoming.databases.resize(remaining);
+    auto ready = [this](int i, QByteArray bytes) {
+        incoming.databases[i] = std::move(bytes);
+        if (--remaining)
+            return;
+        if (!incoming.usable()) {
+            rejectAccess("Срок подписки истёк.");
             return;
         }
-    }
-    request(file.url, [this, i, path, file](QNetworkReply *r) {
-        auto bytes = r->readAll();
-        if (!file.matches(bytes)) {
-            fail("Не удалось проверить базу маршрутизации. Повторите вход.");
+        const auto token = memberToken.isEmpty() ? session(api) : familyPrefix + memberToken.toLatin1();
+        if (token.isEmpty()) {
+            clearAccount("login");
             return;
         }
-        QSaveFile cache(path);
-        if (cache.open(QFile::WriteOnly) && cache.write(bytes) == bytes.size())
-            cache.commit();
-        databases.append(bytes);
-        download(i + 1);
-    });
+        if (credential != token) {
+            credential = token;
+            store(token);
+        }
+        vault.start([data = incoming, token] { data.save(token); });
+        publish(std::move(incoming));
+    };
+    for (int i = 0; i < incoming.assets.size(); ++i) {
+        const auto file = incoming.assets[i];
+        if (current.assets.size() > i && current.assets[i].version == file.version) {
+            ready(i, current.databases[i]);
+            continue;
+        }
+        const auto bytes = Snapshot::readGeo(file);
+        if (!bytes.isEmpty()) {
+            ready(i, bytes);
+            continue;
+        }
+        request(file.url, [this, ready, i, file](QNetworkReply *r) {
+            auto bytes = r->readAll();
+            if (!file.matches(bytes)) {
+                fail("Не удалось проверить базу маршрутизации.");
+                return;
+            }
+            ready(i, std::move(bytes));
+        });
+    }
 }
-void Account::choose(int i) {
-    if (i < 0 || i >= profiles.size())
-        return;
-    index = i;
-    QSettings().setValue("location", profiles[i].name);
+
+void Account::publish(Snapshot data) {
+    const auto saved = QSettings().value("location").toString();
+    current = std::move(data);
+    label = current.label;
+    locations.clear();
+    index = 0;
+    for (int i = 0; i < current.profiles.size(); ++i) {
+        const auto &profile = current.profiles[i];
+        locations.append(profile.location());
+        if (profile.name == saved)
+            index = i;
+    }
+    const int seconds = int(qMax<qint64>(1, current.validUntil - QDateTime::currentSecsSinceEpoch()));
+    lifetime.start(seconds * 1000);
+    if (seconds > 30)
+        refresh.start(qMin(current.refreshSeconds, seconds - 30) * 1000);
+    page = "home";
     emit changed();
 }
+
+void Account::choose(int i) {
+    if (i < 0 || i >= current.profiles.size())
+        return;
+    index = i;
+    QSettings().setValue("location", current.profiles[i].name);
+    emit changed();
+}
+
 void Account::activate(bool switching) {
     if (page != "home")
         return;
-    if (!switching && QDateTime::currentDateTimeUtc() >= refreshAt) {
-        connectAfterUpdate = true;
-        dashboard();
+    if (!current.usable()) {
+        rejectAccess("Обновите данные подписки.");
         return;
     }
-    emit connectRequested(payload());
+    emit connectRequested(payload(switching));
 }
-QByteArray Account::payload() const {
-    if (page != "home" || index >= profiles.size() || databases.size() != 2)
+
+QByteArray Account::payload(bool switching) const {
+    if (page != "home" || !current.usable() || index < 0 || index >= current.profiles.size())
         return {};
-    QJsonObject data{{"profile", profiles[index].config}};
-    for (int i = 0; i < 2; ++i)
-        data[assets[i].name] = QString::fromLatin1(databases[i].toBase64());
+    QJsonObject data{{"profile", current.profiles[index].config}};
+    if (!switching)
+        for (int i = 0; i < current.assets.size(); ++i)
+            data[current.assets[i].name] = QString::fromLatin1(current.databases[i].toBase64());
     return QJsonDocument(data).toJson(QJsonDocument::Compact);
 }

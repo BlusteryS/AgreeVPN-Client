@@ -2,11 +2,33 @@ package com.tindapp.agreevpn;
 
 import android.content.Intent;
 import android.net.VpnService;
+import android.net.Uri;
+import android.provider.Settings;
+import androidx.core.content.FileProvider;
+import java.io.File;
 import org.qtproject.qt.android.bindings.QtActivity;
 
 public final class MainActivity extends QtActivity {
     private static final int REQUEST_VPN = 741;
     private int requesting;
+
+    public void installUpdate(String path) {
+        runOnUiThread(() -> {
+            try {
+                if (!getPackageManager().canRequestPackageInstalls()) {
+                    startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                             Uri.parse("package:" + getPackageName())));
+                    return;
+                }
+                Uri uri = FileProvider.getUriForFile(this, getPackageName() + ".updates", new File(path));
+                startActivity(new Intent(Intent.ACTION_VIEW)
+                        .setDataAndType(uri, "application/vnd.android.package-archive")
+                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));
+            } catch (RuntimeException unavailable) {
+                // The required update screen stays visible with retry and a release link.
+            }
+        });
+    }
 
     public void requestTunnel(int session) {
         runOnUiThread(() -> {

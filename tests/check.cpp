@@ -1,6 +1,9 @@
 #include "Account.h"
 #include "SubscriptionLink.h"
 #include "Tunnel.h"
+#include "Updater.h"
+#include "UpdateKey.h"
+#include <monocypher-ed25519.h>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QQmlApplicationEngine>
@@ -186,6 +189,32 @@ void Check::checkCore(const QJsonObject &conf) {
         qWarning() << core.readAllStandardOutput() << core.readAllStandardError();
     QCOMPARE(core.exitCode(), 0);
 }
+void Check::updates() {
+    uint8_t seed[32]{}, secret[64], publicKey[32];
+    crypto_ed25519_key_pair(secret, publicKey, seed);
+    const QByteArray key(reinterpret_cast<const char *>(publicKey), 32);
+    const auto name = Release::packageName();
+    const auto digest = QCryptographicHash::hash("installer", QCryptographicHash::Sha256);
+    auto sign = [&](const QByteArray &tag) {
+        const auto text = tag + "\n" + digest.toHex() + "  " + name.toLatin1() + "\n";
+        QByteArray sig(64, Qt::Uninitialized);
+        crypto_ed25519_sign(reinterpret_cast<uint8_t *>(sig.data()), secret,
+                            reinterpret_cast<const uint8_t *>(text.constData()), text.size());
+        return sig + text;
+    };
+    auto manifest = sign("v1.10.0");
+    const auto release = Release::verify(manifest, name, key);
+    QCOMPARE(release.digest, digest);
+    QVERIFY(release.newerThan(QVersionNumber(1, 9, 9)));
+    QVERIFY(!release.newerThan(QVersionNumber(1, 10, 0)));
+    QVERIFY(!release.newerThan(QVersionNumber(2, 0, 0)));
+    QVERIFY(Release::verify(manifest, "other.exe", key).digest.isEmpty());
+    QVERIFY(Release::verify(manifest, name, QByteArray::fromHex(UpdatePublicKey)).digest.isEmpty());
+    QVERIFY(Release::verify(sign("v1.2.3-beta"), name, key).digest.isEmpty());
+    manifest[70] = '9';
+    QVERIFY(Release::verify(manifest, name, key).digest.isEmpty());
+}
+
 void Check::geo() {
     QJsonObject data;
     QList<QByteArray> bytes;
@@ -198,12 +227,39 @@ void Check::geo() {
         key[0] = key[0].toUpper();
         data[key] = "https://sub.tindapp.com/geo/" + name + ".dat?v=" + hash;
     }
-    auto assets = Profile::assets("happ://routing/onadd/" + QJsonDocument(data).toJson().toBase64());
+    const auto header = "happ://routing/onadd/" + QJsonDocument(data).toJson().toBase64();
+    auto assets = Profile::assets(header);
     QCOMPARE(assets.size(), 2);
     for (int i = 0; i < 2; ++i) {
         QVERIFY(assets[i].matches(bytes[i]));
         QVERIFY(!assets[i].matches(bytes[i] + "a"));
     }
+    QStandardPaths::setTestModeEnabled(true);
+    Snapshot snapshot;
+    snapshot.label = "family member";
+    snapshot.databases = bytes;
+    snapshot.routing = header;
+    snapshot.subscription = R"([{"remarks":"Test","outbounds":[{"protocol":"vless","settings":{"address":"example.org","port":443,"id":"private-test-value"}}],"routing":{"rules":[{"outboundTag":"DIRECT","ip":["geoip:agreevpn"],"domain":["geosite:agreevpn"]}]}}])";
+    snapshot.validUntil = QDateTime::currentSecsSinceEpoch() + 300;
+    QVERIFY(snapshot.parse());
+    snapshot.save("first");
+    auto restored = Snapshot::load("first");
+    QVERIFY(restored.usable());
+    QCOMPARE(restored.label, snapshot.label);
+    QCOMPARE(restored.databases, bytes);
+    QCOMPARE(restored.profiles.first().config, snapshot.profiles.first().config);
+    QVERIFY(!Snapshot::load("other-account").usable());
+    QVERIFY(!Snapshot::load("").usable());
+    restored.validUntil = QDateTime::currentSecsSinceEpoch() - 1;
+    QVERIFY(!restored.usable());
+    QFile file(QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + "/profiles/current");
+    QVERIFY(file.open(QFile::ReadWrite));
+    QVERIFY(!file.readAll().contains("private-test-value"));
+    QVERIFY(file.write("x") == 1);
+    file.close();
+    QVERIFY(!Snapshot::load("first").usable());
+    Snapshot::remove();
+    QVERIFY(!file.exists());
 }
 void Check::endpoint() {
     EndpointResolver resolver;
@@ -255,9 +311,11 @@ void Check::screens() {
     QQuickStyle::setStyle("Basic");
     Account account;
     Tunnel tunnel;
+    Updater updater;
     QQmlApplicationEngine engine;
     QList<QQmlError> errors;
     connect(&engine, &QQmlEngine::warnings, this, [&](auto list) { errors.append(list); });
+    engine.rootContext()->setContextProperty("updater", &updater);
     engine.rootContext()->setContextProperty("account", &account);
     engine.rootContext()->setContextProperty("tunnel", &tunnel);
     engine.load(QUrl("qrc:/ui/Main.qml"));

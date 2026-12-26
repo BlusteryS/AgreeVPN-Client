@@ -46,7 +46,7 @@ jobs:
       - name: Resolve package version
         shell: bash
         run: |
-          version=1.0.0
+          version=1.1.0
           if [[ -n "$RELEASE_TAG" ]]; then
             [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$ ]]
             version=${RELEASE_TAG#v}
@@ -167,7 +167,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           path: source
-          sparse-checkout: platform/android/sign.sh
+          sparse-checkout: |
+            platform/android
+            platform/sign-release.sh
+            src
           sparse-checkout-cone-mode: false
           persist-credentials: false
       - name: Sign release APKs
@@ -175,6 +178,15 @@ jobs:
           ANDROID_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
           ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
         run: source/platform/android/sign.sh
+      - name: Hash signed installers
+        working-directory: files
+        run: sha256sum AgreeVPN-* > SHA256SUMS
+      - name: Sign stable update manifest
+        if: "!contains(env.RELEASE_TAG, '-')"
+        working-directory: files
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: ../source/platform/sign-release.sh
       - name: Check distribution and publish
         working-directory: files
         env:
@@ -185,12 +197,16 @@ jobs:
           for package in Windows-x64.exe macOS-{arm64,x86_64}.{pkg,dmg} Android-{arm64-v8a,x86_64}.apk Linux-{amd64,arm64}.{deb,tar.gz} Linux-{x86_64,aarch64}.AppImage; do
             test -s "AgreeVPN-$package"
           done
-          test "$(find . -type f | wc -l)" -eq 13
-          sha256sum AgreeVPN-* > SHA256SUMS
+          test "$(find . -name 'AgreeVPN-*' -type f | wc -l)" -eq 13
+          files=(AgreeVPN-* SHA256SUMS)
+          if [[ "$RELEASE_TAG" != *-* ]]; then
+            test -s update.bin
+            files+=(update.bin)
+          fi
           if [[ "$GITHUB_REF_TYPE" != tag ]]; then
             gh api "repos/$GH_REPO/git/refs" -f ref="refs/tags/$RELEASE_TAG" -f sha="$GITHUB_SHA" --silent
           fi
-          gh release create "$RELEASE_TAG" --draft --verify-tag --generate-notes --title "AgreeVPN $RELEASE_TAG" AgreeVPN-* SHA256SUMS
+          gh release create "$RELEASE_TAG" --draft --verify-tag --generate-notes --title "AgreeVPN $RELEASE_TAG" "${files[@]}"
           if [[ "$RELEASE_TAG" == *-* ]]; then
             gh release edit "$RELEASE_TAG" --draft=false --prerelease
           else

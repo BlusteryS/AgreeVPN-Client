@@ -54,7 +54,9 @@ ApplicationWindow {
                 right: parent.right
                 margins: frame.gutter
             }
-            sourceComponent: switch (account.page) {
+            sourceComponent: switch (updater.required ? "update" : account.page) {
+            case "update":
+                return updatePage;
             case "login":
                 return login;
             case "link":
@@ -109,6 +111,40 @@ ApplicationWindow {
             BusyIndicator {
                 anchors.centerIn: parent
                 running: true
+            }
+        }
+    }
+    Component {
+        id: updatePage
+        ColumnLayout {
+            objectName: "updatePage"
+            spacing: 12
+            Item { Layout.fillHeight: true }
+            Heading { text: "Обновление " + updater.version }
+            Note { text: updater.message }
+            BusyIndicator {
+                Layout.alignment: Qt.AlignHCenter
+                running: updater.busy && updater.progress < 0
+                visible: running
+            }
+            ProgressBar {
+                Layout.fillWidth: true
+                visible: updater.busy && updater.progress >= 0
+                to: 100
+                value: updater.progress
+                Accessible.name: updater.progress + "%"
+            }
+            Item { Layout.fillHeight: true }
+            PrimaryButton {
+                Layout.fillWidth: true
+                visible: !updater.busy
+                text: "Установить"
+                onClicked: updater.retry()
+            }
+            Link {
+                text: "Скачать вручную"
+                visible: !updater.busy
+                onClicked: updater.openRelease()
             }
         }
     }

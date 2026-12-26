@@ -1,5 +1,6 @@
 #include "Account.h"
 #include "Tunnel.h"
+#include "Updater.h"
 #include <QDir>
 #include <QGuiApplication>
 #include <QIcon>
@@ -11,6 +12,7 @@
 
 int main(int argc, char **argv) {
     QGuiApplication app(argc, argv);
+    app.setApplicationVersion(AGREE_VERSION);
     app.setApplicationName("AgreeVPN");
     app.setOrganizationDomain("tindapp.com");
     app.setOrganizationName("AgreeVPN");
@@ -24,6 +26,8 @@ int main(int argc, char **argv) {
     QQuickStyle::setStyle("Basic");
     Account account;
     Tunnel tunnel;
+    Updater updater;
+    QObject::connect(&updater, &Updater::mandatory, &tunnel, &Tunnel::stop);
     QObject::connect(&account, &Account::signedOut, &tunnel, &Tunnel::stop);
     QObject::connect(&app, &QCoreApplication::aboutToQuit, &tunnel, &Tunnel::stop);
     QQmlApplicationEngine engine;
@@ -31,13 +35,22 @@ int main(int argc, char **argv) {
         for (auto error : errors)
             fprintf(stderr, "%s\n", qPrintable(error.toString()));
     });
+    engine.rootContext()->setContextProperty("updater", &updater);
     engine.rootContext()->setContextProperty("account", &account);
     engine.rootContext()->setContextProperty("tunnel", &tunnel);
     QObject::connect(&engine, &QQmlApplicationEngine::quit, &app, &QGuiApplication::quit);
-    QObject::connect(&account, &Account::connectRequested, &tunnel, &Tunnel::start);
+    QObject::connect(&account, &Account::connectRequested, &tunnel, [&](QByteArray data) {
+        updater.check();
+        if (!updater.required())
+            tunnel.start(std::move(data));
+    });
     engine.load(QUrl("qrc:/ui/Main.qml"));
     if (engine.rootObjects().isEmpty())
         return 1;
-    account.start();
-    return app.exec();
+    updater.start();
+    if (!updater.required())
+        account.start();
+    const int result = app.exec();
+    lock.unlock();
+    return updater.relaunch() ? result : 1;
 }

@@ -1,5 +1,5 @@
 #pragma once
-#include "Profile.h"
+#include "Snapshot.h"
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QThreadPool>
@@ -29,7 +29,7 @@ class Account final : public QObject {
     Q_INVOKABLE void activate(bool switching = false);
     int selected() const { return index; }
     void choose(int i);
-    QByteArray payload() const;
+    QByteArray payload(bool switching = false) const;
   signals:
     void changed();
     void signedOut();
@@ -43,23 +43,24 @@ class Account final : public QObject {
     void listen();
     void dashboard();
     void fetchSubscription(const QUrl &url);
-    void download(int i);
+    void prepareDatabases();
+    void publish(Snapshot data);
+    void rejectAccess(QString message);
+    void clearCache();
     void fail(QString message);
-    void reset();
+    void reset(bool keepHome = false);
     void clearAccount(const QString &nextPage, const QString &message = {});
     void store(QByteArray credential);
     QString memberToken;
     QString page = "busy", error, provider, code, label;
     int index = 0, generation = 0, delay = 750;
     bool checking = false, pending = false;
-    bool connectAfterUpdate = false;
-    QDateTime refreshAt;
+    QByteArray credential;
+    Snapshot current, incoming;
+    int remaining = 0;
     QNetworkAccessManager api;
     QWebSocket socket;
-    QTimer expiry, retry;
+    QTimer expiry, retry, refresh, lifetime;
     QThreadPool vault;
-    QList<Profile> profiles;
     QVariantList locations;
-    QList<GeoAsset> assets;
-    QList<QByteArray> databases;
 };

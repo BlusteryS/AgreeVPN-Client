@@ -2,6 +2,7 @@
 set -eu
 base=$(dirname "$(readlink -f "$0")")
 app="$base/bin"
+export AGREE_APPIMAGE="${APPIMAGE:-}"
 # The privileged installer cannot read a user-only FUSE mount. Stage only
 # the first run and service upgrades, with a private directory for this user.
 if ! cmp -s "$app/network.version" "/usr/local/lib/agreevpn/agreevpn-$(id -u).version" || [ ! -S "/run/agreevpn-$(id -u).sock" ]; then
