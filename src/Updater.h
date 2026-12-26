@@ -1,9 +1,9 @@
 #pragma once
 #include "Release.h"
+#include "UpdateKey.h"
 #include <QCryptographicHash>
 #include <QElapsedTimer>
 #include <QNetworkAccessManager>
-#include <QProcess>
 #include <QSaveFile>
 #include <QTimer>
 
@@ -15,24 +15,23 @@ class Updater final : public QObject {
     Q_PROPERTY(int progress MEMBER progress NOTIFY changed)
     Q_PROPERTY(bool busy MEMBER busy NOTIFY changed)
   public:
-    Updater();
+    explicit Updater(QNetworkAccessManager &manager, QByteArray key = QByteArray::fromHex(UpdatePublicKey));
     void start();
     void check();
     bool required() const { return !release.digest.isEmpty(); }
     QString version() const { return release.version.toString(); }
     Q_INVOKABLE void retry();
     Q_INVOKABLE void openRelease();
-    bool relaunch() const;
+    void failed(const QString &reason);
   signals:
     void changed();
     void mandatory();
+    void verified(QString file);
 
   private:
     void accept(const QByteArray &manifest);
     void download();
-    void failed(const QString &reason);
     void install();
-    void restart(const QString &executable);
     QString target() const;
     QNetworkReply *get(const QString &resource);
     const QString package = Release::packageName();
@@ -40,11 +39,11 @@ class Updater final : public QObject {
     Release release;
     QElapsedTimer lastCheck;
     QTimer timer;
-    QNetworkAccessManager network;
+    QNetworkAccessManager &network;
+    const QByteArray publicKey;
     QSaveFile output;
     QCryptographicHash hash{QCryptographicHash::Sha256};
-    QProcess installer;
-    QString message, restartPath;
+    QString message;
     bool checking = false, busy = false;
     int progress = -1;
 };

@@ -1,5 +1,4 @@
 #include "Updater.h"
-#include "UpdateKey.h"
 #include <QDesktopServices>
 #include <QDir>
 #include <QGuiApplication>
@@ -7,11 +6,6 @@
 #include <QNetworkReply>
 #include <QSettings>
 #include <QStandardPaths>
-#include <QTemporaryDir>
-#ifdef Q_OS_ANDROID
-#include <QJniObject>
-#include <QJniEnvironment>
-#endif
 
 namespace {
 const QString releases = "https://github.com/BlusteryS/AgreeVPN-Client/releases/";
@@ -29,61 +23,16 @@ bool matches(const QString &path, const QByteArray &digest) {
            sha.result() == digest;
 }
 
-#if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)
-QProcessEnvironment hostEnvironment() {
-    auto env = QProcessEnvironment::systemEnvironment();
-    if (env.contains("AGREE_APPIMAGE"))
-        for (auto key : {"APPIMAGE", "APPDIR", "ARGV0", "AGREE_APPIMAGE", "LD_LIBRARY_PATH",
-                         "QT_PLUGIN_PATH", "QML_IMPORT_PATH", "QML2_IMPORT_PATH"})
-            env.remove(key);
-    return env;
-}
-
-bool replaceFile(const QString &source, const QString &path) {
-    QFile input(source);
-    QSaveFile out(path);
-    if (QFileInfo(path).isSymLink() || !input.open(QFile::ReadOnly) || !out.open(QFile::WriteOnly))
-        return false;
-    while (!input.atEnd()) {
-        auto block = input.read(256 * 1024);
-        if (block.isEmpty() || out.write(block) != block.size())
-            return false;
-    }
-    return out.setPermissions(input.permissions() | QFile::ExeOwner) && out.commit();
-}
-
-bool updatePortable(const QString &archive) {
-    QTemporaryDir stage;
-    if (!stage.isValid() || QProcess::execute("/usr/bin/tar", {"-xzf", archive, "-C", stage.path()}) != 0)
-        return false;
-    const QDir app(QCoreApplication::applicationDirPath());
-    // Replace only files owned by the portable package, with the launcher last.
-    for (auto file : {"agreevpn.socket", "agreevpn@.service", "xray", "agreevpn-helper",
-                      "network-version", "install-network", "uninstall-network", "network.version", "AgreeVPN"}) {
-        if (!replaceFile(stage.filePath(file), app.filePath(file)))
-            return false;
-    }
-    return true;
-}
-#endif
 } // namespace
 
-Updater::Updater() {
+Updater::Updater(QNetworkAccessManager &manager, QByteArray key)
+    : network(manager), publicKey(std::move(key)) {
     network.setProxy(QNetworkProxy::NoProxy);
     timer.setInterval(5 * 60 * 1000);
     connect(&timer, &QTimer::timeout, this, &Updater::check);
     connect(qApp, &QGuiApplication::applicationStateChanged, this, [this](Qt::ApplicationState s) {
         if (s == Qt::ApplicationActive && timer.isActive())
             check();
-    });
-    connect(&installer, &QProcess::errorOccurred, this, [this](auto) {
-        failed("Не удалось открыть установщик.");
-    });
-    connect(&installer, &QProcess::finished, this, [this](int code, QProcess::ExitStatus status) {
-        if (code == 0 && status == QProcess::NormalExit)
-            restart(QCoreApplication::applicationFilePath());
-        else
-            failed("Установка не завершена.");
     });
 }
 
@@ -129,7 +78,7 @@ void Updater::check() {
 }
 
 void Updater::accept(const QByteArray &manifest) {
-    const auto next = Release::verify(manifest, package, QByteArray::fromHex(UpdatePublicKey));
+    const auto next = Release::verify(manifest, package, publicKey);
     if (!next.newerThan(installed) || (required() && !next.newerThan(release.version)))
         return;
     release = next;
@@ -205,58 +154,10 @@ void Updater::failed(const QString &reason) {
 }
 
 void Updater::install() {
-    const auto path = target();
     progress = -1;
     message = "Устанавливаем обновление";
     emit changed();
-#ifdef Q_OS_ANDROID
-    auto context = QNativeInterface::QAndroidApplication::context();
-    QJniEnvironment env;
-    const auto activity = env.findClass("com/tindapp/agreevpn/MainActivity");
-    if (context.isValid() && activity && env->IsInstanceOf(context.object(), activity)) {
-        context.callMethod<void>("installUpdate", "(Ljava/lang/String;)V", QJniObject::fromString(path).object());
-        failed("Подтвердите установку в Android. Если потребуется, разрешите установку и нажмите «Установить».");
-        return;
-    }
-#elif defined(Q_OS_LINUX)
-    if (package.endsWith(".AppImage")) {
-        const QString app = qEnvironmentVariable("AGREE_APPIMAGE");
-        QFile original(app);
-        if (QDir::isAbsolutePath(app) && original.open(QFile::ReadOnly) &&
-            original.read(11).mid(8) == QByteArray("AI\x02", 3) && replaceFile(path, app)) {
-            restart(app);
-            return;
-        }
-    } else if (package.endsWith(".deb")) {
-        installer.start("/usr/bin/pkexec", {"/usr/bin/dpkg", "--install", path});
-        return;
-    } else if (updatePortable(path)) {
-        restart(QCoreApplication::applicationFilePath());
-        return;
-    }
-#else
-    if (QDesktopServices::openUrl(QUrl::fromLocalFile(path))) {
-        QTimer::singleShot(0, qApp, &QCoreApplication::quit);
-        return;
-    }
-#endif
-    failed("Не удалось установить обновление. Скачайте его со страницы релиза.");
-}
-
-void Updater::restart(const QString &executable) {
-    restartPath = executable;
-    QTimer::singleShot(0, qApp, &QCoreApplication::quit);
-}
-
-bool Updater::relaunch() const {
-    if (restartPath.isEmpty())
-        return true;
-    QProcess next;
-    next.setProgram(restartPath);
-#if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)
-    next.setProcessEnvironment(hostEnvironment());
-#endif
-    return next.startDetached();
+    emit verified(target());
 }
 
 void Updater::openRelease() {

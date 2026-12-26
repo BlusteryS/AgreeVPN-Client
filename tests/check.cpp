@@ -12,6 +12,7 @@
 #include <QQuickWindow>
 #include <QQuickItem>
 #include <QStandardPaths>
+#include <QSettings>
 #include <QTest>
 #include <QSignalSpy>
 
@@ -189,7 +190,25 @@ void Check::checkCore(const QJsonObject &conf) {
         qWarning() << core.readAllStandardOutput() << core.readAllStandardError();
     QCOMPARE(core.exitCode(), 0);
 }
+class UpdateFeed final : public QNetworkAccessManager {
+  public:
+    QByteArray manifest;
+    QByteArray package;
+    int downloads = 0;
+    QNetworkReply *createRequest(Operation op, const QNetworkRequest &request, QIODevice *body) override {
+        const bool metadata = request.url().path().endsWith("/update.bin");
+        if (!metadata)
+            ++downloads;
+        const auto data = metadata ? manifest : package;
+        QNetworkRequest local(QUrl("data:application/octet-stream;base64," + data.toBase64()));
+        return QNetworkAccessManager::createRequest(op, local, body);
+    }
+};
+
 void Check::updates() {
+    QCoreApplication::setOrganizationName("AgreeVPNTests");
+    QStandardPaths::setTestModeEnabled(true);
+    QSettings().remove("updates/required");
     uint8_t seed[32]{}, secret[64], publicKey[32];
     crypto_ed25519_key_pair(secret, publicKey, seed);
     const QByteArray key(reinterpret_cast<const char *>(publicKey), 32);
@@ -211,6 +230,36 @@ void Check::updates() {
     QVERIFY(Release::verify(manifest, "other.exe", key).digest.isEmpty());
     QVERIFY(Release::verify(manifest, name, QByteArray::fromHex(UpdatePublicKey)).digest.isEmpty());
     QVERIFY(Release::verify(sign("v1.2.3-beta"), name, key).digest.isEmpty());
+    UpdateFeed feed;
+    feed.manifest = sign("v9999.1.0");
+    feed.package = "damaged";
+    {
+        Updater updater(feed, key);
+        QSignalSpy blocked(&updater, &Updater::mandatory);
+        QSignalSpy verified(&updater, &Updater::verified);
+        updater.start();
+        QTRY_COMPARE(blocked.size(), 1);
+        QTRY_VERIFY(!updater.property("busy").toBool());
+        QVERIFY(updater.required());
+        QCOMPARE(verified.size(), 0);
+    }
+    feed.manifest = {};
+    feed.package = "installer";
+    {
+        Updater updater(feed, key);
+        QSignalSpy verified(&updater, &Updater::verified);
+        updater.start();
+        QVERIFY(updater.required());
+        QTRY_COMPARE(verified.size(), 1);
+        const auto file = verified.first().first().toString();
+        QVERIFY(QFile::exists(file));
+        updater.failed("cancelled");
+        updater.retry();
+        QCOMPARE(verified.size(), 2);
+        QCOMPARE(feed.downloads, 2);
+        QVERIFY(QFile::remove(file));
+    }
+    QSettings().remove("updates/required");
     manifest[70] = '9';
     QVERIFY(Release::verify(manifest, name, key).digest.isEmpty());
 }
@@ -311,7 +360,8 @@ void Check::screens() {
     QQuickStyle::setStyle("Basic");
     Account account;
     Tunnel tunnel;
-    Updater updater;
+    QNetworkAccessManager updates;
+    Updater updater(updates);
     QQmlApplicationEngine engine;
     QList<QQmlError> errors;
     connect(&engine, &QQmlEngine::warnings, this, [&](auto list) { errors.append(list); });

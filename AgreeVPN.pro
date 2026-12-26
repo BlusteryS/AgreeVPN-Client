@@ -1,8 +1,8 @@
 QT += quick quickcontrols2 network websockets concurrent
 CONFIG += c++20
 TARGET = AgreeVPN
-SOURCES += src/ConnectionProbe.cpp src/EndpointResolver.cpp src/main.cpp src/Profile.cpp src/Account.cpp src/Tunnel.cpp src/SessionStore.cpp
-HEADERS += src/ConnectionProbe.h src/EndpointResolver.h src/Account.h src/Tunnel.h src/Profile.h src/SubscriptionLink.h src/SessionStore.h src/Backend.h
+SOURCES += src/Installer.cpp src/ConnectionProbe.cpp src/EndpointResolver.cpp src/main.cpp src/Profile.cpp src/Account.cpp src/Tunnel.cpp src/SessionStore.cpp
+HEADERS += src/Installer.h src/ConnectionProbe.h src/EndpointResolver.h src/Account.h src/Tunnel.h src/Profile.h src/SubscriptionLink.h src/SessionStore.h src/Backend.h
 include(platform/client.pri)
 RESOURCES += app.qrc
 !android:SOURCES += platform/desktop/Backend.cpp

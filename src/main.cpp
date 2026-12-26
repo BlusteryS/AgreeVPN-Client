@@ -1,6 +1,7 @@
 #include "Account.h"
 #include "Tunnel.h"
 #include "Updater.h"
+#include "Installer.h"
 #include <QDir>
 #include <QGuiApplication>
 #include <QIcon>
@@ -26,7 +27,11 @@ int main(int argc, char **argv) {
     QQuickStyle::setStyle("Basic");
     Account account;
     Tunnel tunnel;
-    Updater updater;
+    QNetworkAccessManager updates;
+    Updater updater(updates);
+    Installer installer;
+    QObject::connect(&updater, &Updater::verified, &installer, &Installer::install);
+    QObject::connect(&installer, &Installer::incomplete, &updater, &Updater::failed);
     QObject::connect(&updater, &Updater::mandatory, &tunnel, &Tunnel::stop);
     QObject::connect(&account, &Account::signedOut, &tunnel, &Tunnel::stop);
     QObject::connect(&app, &QCoreApplication::aboutToQuit, &tunnel, &Tunnel::stop);
@@ -52,5 +57,5 @@ int main(int argc, char **argv) {
         account.start();
     const int result = app.exec();
     lock.unlock();
-    return updater.relaunch() ? result : 1;
+    return installer.relaunch() ? result : 1;
 }
