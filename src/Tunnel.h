@@ -10,6 +10,7 @@
 class Tunnel final : public QObject {
     Q_OBJECT
     Q_PROPERTY(QString state MEMBER state NOTIFY changed)
+    Q_PROPERTY(QString warning MEMBER warning NOTIFY changed)
     Q_PROPERTY(QString error MEMBER error NOTIFY changed)
   public:
     Tunnel();
@@ -26,7 +27,7 @@ class Tunnel final : public QObject {
     QNetworkAccessManager network;
     QPointer<QNetworkReply> request;
     QTimer clock;
-    QString state = "off", error;
+    QString state = "off", error, warning;
     int attempts = 0, failures = 0;
     bool ready = false;
     void probe();

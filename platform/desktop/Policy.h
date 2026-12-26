@@ -31,21 +31,46 @@ inline bool portableSettings(const QJsonValue &item, int depth = 0) {
     return true;
 }
 
-inline QByteArray tunnelConfig(const QJsonObject &envelope) {
+#if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)
+// Xray advertises the address immediately after the TUN gateway to systemd-resolved.
+inline void routeTunnelDns(QJsonObject &config) {
+    auto routing = config["routing"].toObject();
+    auto rules = routing["rules"].toArray();
+    // The subscription directs private IPs outside the tunnel. This address is internal to Xray.
+    rules.prepend(QJsonObject{{"type", "field"}, {"inboundTag", QJsonArray{"tun-in"}},
+                              {"ip", QJsonArray{"172.31.253.2/32"}}, {"network", "tcp,udp"},
+                              {"port", "53"}, {"outboundTag", "tun-dns"}});
+    routing["rules"] = rules;
+    config["routing"] = routing;
+    auto outputs = config["outbounds"].toArray();
+    outputs.append(QJsonObject{{"tag", "tun-dns"}, {"protocol", "dns"}});
+    config["outbounds"] = outputs;
+}
+#endif
+
+inline QByteArray tunnelConfig(const QJsonObject &envelope, TunOptions options = {}) {
     const auto supplied = envelope["profile"].toObject();
     const auto inputs = supplied["inbounds"].toArray();
     if (inputs.size() != 1 || inputs.first().toObject()["protocol"] != "tun")
         return {};
-    const auto outbounds = supplied["outbounds"].toArray();
+    auto outbounds = supplied["outbounds"].toArray();
     if (outbounds.isEmpty() || outbounds.size() > 128)
         return {};
-    for (const auto &value : outbounds) {
-        const auto out = value.toObject();
+    if (!portableSettings(outbounds))
+        return {};
+    for (qsizetype i = 0; i < outbounds.size(); ++i) {
+        auto out = outbounds.at(i).toObject();
+        if (out["tag"] == "tun-dns")
+            return {};
         const auto protocol = out["protocol"].toString();
         if (protocol == "vless") {
+            if (!Profile::normalizeEndpoint(out))
+                return {};
+            outbounds[i] = out;
             const auto settings = out["settings"].toObject();
             const auto stream = out["streamSettings"].toObject();
-            if (QHostAddress(settings["address"].toString()).protocol() != QAbstractSocket::IPv4Protocol ||
+            // DNS resolution belongs to the unprivileged client, before the tunnel starts.
+            if (!Profile::usableAddress(QHostAddress(settings["address"].toString())) ||
                 (stream["security"] != "reality" && stream["security"] != "tls"))
                 return {};
         } else if (protocol != "freedom" && protocol != "blackhole" && protocol != "dns") {
@@ -53,12 +78,20 @@ inline QByteArray tunnelConfig(const QJsonObject &envelope) {
         }
     }
     QJsonObject config;
-    for (const auto &key : {"dns", "routing", "outbounds", "policy", "burstObservatory", "observatory"})
+    for (const auto &key : {"dns", "routing", "policy", "burstObservatory", "observatory"})
         if (supplied.contains(key))
             config[key] = supplied[key];
     if (!portableSettings(config))
         return {};
-    config["inbounds"] = QJsonArray{Profile::tun()};
+    for (const auto &rule : config["routing"].toObject()["rules"].toArray())
+        if (rule.toObject()["outboundTag"] == "tun-dns")
+            return {};
+    config["outbounds"] = outbounds;
+    config["inbounds"] = QJsonArray{Profile::tun(options)};
+#ifdef Q_OS_LINUX
+    if (options.managedDns)
+        routeTunnelDns(config);
+#endif
     config["log"] = QJsonObject{{"loglevel","warning"},{"access","none"}};
     return QJsonDocument(config).toJson(QJsonDocument::Compact);
 }

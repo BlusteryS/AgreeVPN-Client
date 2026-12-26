@@ -1,5 +1,6 @@
 #pragma once
 #include <QJsonObject>
+#include <QHostAddress>
 #include <QUrl>
 #include <QVariantMap>
 
@@ -10,10 +11,17 @@ struct GeoAsset {
     bool matches(const QByteArray &bytes) const;
 };
 
+struct TunOptions {
+    bool ipv6 = true;
+    bool managedDns = true;
+};
+
 struct Profile {
     QString name;
     QJsonObject config;
-    static QJsonObject tun();
+    static QJsonObject tun(TunOptions options = {});
+    static bool usableAddress(const QHostAddress &ip);
+    static bool normalizeEndpoint(QJsonObject &out);
     QVariantMap location() const;
     static QList<GeoAsset> assets(const QByteArray &routingHeader);
     static QList<Profile> parse(const QByteArray &subscription);

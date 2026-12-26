@@ -13,7 +13,7 @@ class Backend final : public QObject {
     void restart();
     void switchLocation(QByteArray data);
   signals:
-    void running();
+    void running(QString warning = {});
     void lost();
     void failed(QString reason);
 

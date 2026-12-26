@@ -91,11 +91,11 @@ ColumnLayout {
     Text {
         Layout.fillWidth: true
         horizontalAlignment: Text.AlignHCenter
-        color: tunnel.error ? "#ffa9ab" : "#a6bad6"
+        color: tunnel.error ? "#ffa9ab" : home.online && tunnel.warning ? "#ffd28c" : "#a6bad6"
         font.pixelSize: 14
         wrapMode: Text.WordWrap
         textFormat: Text.PlainText
-        text: tunnel.error || (home.off ? "Нажмите, чтобы подключиться" : home.online ? "Нажмите, чтобы отключиться" : "Нажмите, чтобы отменить")
+        text: tunnel.error || (home.off ? "Нажмите, чтобы подключиться" : home.online ? (tunnel.warning || "Нажмите, чтобы отключиться") : "Нажмите, чтобы отменить")
     }
     Item {
         Layout.fillHeight: true

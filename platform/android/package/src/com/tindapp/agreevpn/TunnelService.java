@@ -41,29 +41,45 @@ public final class TunnelService extends VpnService {
                                    .setContentIntent(open)
                                    .setOngoing(true)
                                    .build());
-            Builder builder = new Builder()
-                                  .setSession("AgreeVPN")
-                                  .setMtu(1400)
-                                  .addAddress("172.31.253.1", 30)
-                                  .addAddress("fd69:6167:7265::1", 126)
-                                  .addRoute("0.0.0.0", 0)
-                                  .addRoute("::", 0)
-                                  .addDnsServer("1.1.1.1")
-                                  .addDnsServer("8.8.8.8");
-            // Outbound sockets in the child process share the app's UID.
-            builder.addDisallowedApplication(getPackageName());
-            if (android.os.Build.VERSION.SDK_INT >= 29)
-                builder.setMetered(false);
-            try (ParcelFileDescriptor tunnel = builder.establish()) {
+            try (ParcelFileDescriptor tunnel = openTunnel()) {
                 if (tunnel == null)
-                    throw new IllegalStateException();
+                    throw new SecurityException();
                 report(session, tunnel.detachFd());
             }
-        } catch (Exception denied) {
+        } catch (SecurityException denied) {
+            report(session, -1);
+            stopSelf(startId);
+        } catch (Exception failure) {
             report(session, -2);
             stopSelf(startId);
         }
         return START_NOT_STICKY;
+    }
+
+    private ParcelFileDescriptor openTunnel() throws Exception {
+        try {
+            return configureTunnel(true);
+        } catch (IllegalArgumentException | IllegalStateException unsupported) {
+            // A fresh Builder with no IPv6 routes, addresses or DNS blocks that family.
+            return configureTunnel(false);
+        }
+    }
+
+    private ParcelFileDescriptor configureTunnel(boolean ipv6) throws Exception {
+        Builder builder = new Builder()
+                .setSession("AgreeVPN")
+                .setMtu(1400)
+                .addAddress("172.31.253.1", 30)
+                .addRoute("0.0.0.0", 0)
+                .addDnsServer("1.1.1.1")
+                .addDnsServer("8.8.8.8");
+        if (ipv6)
+            builder.addAddress("fd69:6167:7265::1", 126).addRoute("::", 0);
+        // Outbound sockets in the child process share the app's UID.
+        builder.addDisallowedApplication(getPackageName());
+        if (android.os.Build.VERSION.SDK_INT >= 29)
+            builder.setMetered(false);
+        return builder.establish();
     }
 
     @Override

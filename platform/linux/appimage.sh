@@ -21,9 +21,35 @@ cp -R "$(qmake6 -query QT_INSTALL_QML)" "$root/qml"
 for name in platforms imageformats tls networkinformation xcbglintegrations platforminputcontexts wayland-shell-integration wayland-decoration-client wayland-graphics-integration-client wayland-egl-client-buffer-integration; do
     if [[ -d "$plugins/$name" ]]; then cp -R "$plugins/$name" "$root/plugins"; fi
 done
-# Keep glibc, display drivers and the graphics stack on the host.
-find "$root" -name '*.so' -o -name AgreeVPN | xargs -r ldd >build/qt-libs
-awk '$2 == "=>" && $3 ~ /^\// && $1 ~ /^lib(Qt6|icu|double-conversion|b2|proxy|md4c|xcb-|xkbcommon|pcre2-16|ts\.)/ {print $3}' build/qt-libs | sort -u | xargs -r cp -L -t "$root/lib"
+# Resolve the complete dependency tree, including private SONAMEs such as
+# libproxy's libpxbackend. The socket-activated service outlives the FUSE mount.
+bundle() {
+    local dest=$1
+    shift
+    mkdir -p "$dest"
+    ldd "$@" > build/qt-libs
+    if grep '=> not found' build/qt-libs; then exit 1; fi
+    awk '$2 == "=>" && $3 ~ /^\// {print $1, $3}' build/qt-libs | sort -u |
+    while read -r name path; do
+        case "$name" in
+            libc.so.*|libm.so.*|libdl.so.*|libpthread.so.*|librt.so.*|libresolv.so.*|libutil.so.*|libgcc_s.so.*|libstdc++.so.*)
+                install -Dm755 "$path" "build/isolated/lib/$name" ;;
+            *) cp -L "$path" "$dest/$name" ;;
+        esac
+    done
+}
+mapfile -d '' modules < <(find "$root/plugins" "$root/qml" -type f -name '*.so*' -print0)
+bundle "$root/lib" "$root/bin/AgreeVPN" "${modules[@]}"
+bundle "$root/bin/runtime" "$root/bin/agreevpn-helper"
+(cd "$root/bin" && ./network-version >network.version)
+# Check dependency resolution with no access to the runner's installed Qt or proxy libraries.
+loader=$(readelf -l "$root/bin/AgreeVPN" | sed -n 's/.*interpreter: \([^]]*\).*/\1/p')
+install -Dm755 "$loader" build/isolated/loader
+cp -al "$root" build/isolated/app
+for target in "lib AgreeVPN" "bin/runtime agreevpn-helper"; do
+    read -r libs binary <<< "$target"
+    sudo chroot --userspec=65534:65534 build/isolated /loader --library-path "/app/$libs:/lib" --list "/app/bin/$binary"
+done
 image="dist/AgreeVPN-Linux-$ARCH.AppImage"
 mksquashfs "$root" build/filesystem -all-root -noappend -no-progress -comp zstd
 cat build/runtime build/filesystem > "$image"

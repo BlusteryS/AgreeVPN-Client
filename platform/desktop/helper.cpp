@@ -3,6 +3,7 @@
 #endif
 #include "Profile.h"
 #include "Policy.h"
+#include "Startup.h"
 #include <QCoreApplication>
 #ifdef Q_OS_WIN
 #include <windows.h>
@@ -31,7 +32,9 @@
 class Worker final {
     QTemporaryDir directory;
     QProcess engine;
-    QByteArray config;
+    QJsonObject profile;
+    TunOptions options;
+    unsigned generation = 0;
     QString executable;
     bool restarting = false;
     QTimer watchdog;
@@ -39,8 +42,16 @@ class Worker final {
     void readDiagnostics() {
         // Keep only a bounded startup buffer. Xray output can contain private destinations.
         auto bytes = engine.readAllStandardOutput();
-        if (watchdog.isActive())
-            startup = (startup + bytes).right(4096);
+        if (!watchdog.isActive())
+            return;
+        startup = (startup + bytes).right(8192);
+        // The pinned Xray emits this warning only after all components have started.
+        const auto marker = startup.lastIndexOf("core: Xray ");
+        if (marker >= 0 && startup.indexOf(" started", marker) >= 0 && engine.state() == QProcess::Running) {
+            watchdog.stop();
+            startup.clear();
+            send(options.managedDns ? "ready" : "ready-dns-unmanaged");
+        }
     }
 
   public:
@@ -48,23 +59,29 @@ class Worker final {
     Worker() : directory(QDir::tempPath() + "/agreevpn-XXXXXX") {
         watchdog.setSingleShot(true);
         QObject::connect(&watchdog, &QTimer::timeout, &engine, [this] {
-            startup.clear();
-            if (!restarting && engine.state() == QProcess::Running)
-                send("ready");
+            shutdown();
+            send("error core-timeout");
         });
-        QObject::connect(&engine, &QProcess::finished, &engine, [this] {
+        QObject::connect(&engine, &QProcess::finished, &engine, [this](int code) {
             readDiagnostics();
             const bool starting = watchdog.isActive();
             watchdog.stop();
             if (restarting)
                 return;
-            if (starting && (startup.contains("system DNS") || startup.contains("resolvectl")))
-                send("dns-error");
-            else if (starting && startup.contains("Failed to start"))
-                send("error");
-            else
+            if (!starting) {
                 send("lost");
+                return;
+            }
+            const auto error = Startup::failure(startup, code, options);
             startup.clear();
+            if (!error.isEmpty()) {
+                send(error);
+                return;
+            }
+            QTimer::singleShot(0, &engine, [this, token = generation] {
+                if (token == generation)
+                    launch();
+            });
         });
         engine.setProcessChannelMode(QProcess::MergedChannels);
         QObject::connect(&engine, &QProcess::readyReadStandardOutput, &engine,
@@ -79,6 +96,7 @@ class Worker final {
     }
     ~Worker() { shutdown(); }
     void shutdown() {
+        ++generation;
         restarting = true;
         watchdog.stop();
         if (engine.state() != QProcess::NotRunning) {
@@ -90,12 +108,13 @@ class Worker final {
         }
     }
     bool init(const QByteArray &data) {
-        if (!directory.isValid() || !config.isEmpty())
+        if (!directory.isValid() || !profile.isEmpty())
             return false;
         auto envelope = QJsonDocument::fromJson(data).object();
-        config = tunnelConfig(envelope);
-        if (config.isEmpty())
+        profile = envelope["profile"].toObject();
+        if (profile.isEmpty())
             return false;
+        options = Startup::detect();
         for (auto key : {"geoip.dat", "geosite.dat"}) {
             auto raw = QByteArray::fromBase64(envelope[key].toString().toLatin1());
             QFile file(directory.filePath(key));
@@ -132,25 +151,32 @@ class Worker final {
         return true;
     }
     bool switchLocation(QByteArray data) {
-        if (config.isEmpty())
+        if (profile.isEmpty())
             return false;
-        config = tunnelConfig(QJsonDocument::fromJson(data).object());
-        return !config.isEmpty();
+        profile = QJsonDocument::fromJson(data).object()["profile"].toObject();
+        return !profile.isEmpty();
     }
-    bool launch() {
-        if (config.isEmpty())
-            return false;
+    void launch() {
         shutdown();
+        if (!options.ipv6 && Startup::ipv6InUse()) {
+            send("error ipv6-disabled");
+            return;
+        }
+        const auto config = tunnelConfig({{"profile", profile}}, options);
+        if (config.isEmpty()) {
+            send("error invalid-config");
+            return;
+        }
         restarting = false;
-        QStringList args{"run", "-config", "stdin:"};
-        engine.start(executable, args);
-        if (!engine.waitForStarted(2500))
-            return false;
         startup.clear();
-        watchdog.start(1100);
+        engine.start(executable, {"run", "-config", "stdin:"});
+        if (!engine.waitForStarted(2500)) {
+            send("error core-start");
+            return;
+        }
+        watchdog.start(10000);
         engine.write(config);
         engine.closeWriteChannel();
-        return true;
     }
 };
 
@@ -177,17 +203,18 @@ int runSession(QCoreApplication &app, QLocalSocket *pipe) {
             if (accepted && !dnsEnabled) {
                 dnsEnabled = dns.enable();
                 if (!dnsEnabled) {
-                    worker.send("dns-error");
+                    worker.send("error dns-backend");
                     app.quit();
                     return;
                 }
             }
 #endif
-            if (!accepted || !worker.launch()) {
-                worker.send("error");
+            if (!accepted) {
+                worker.send("error invalid-config");
                 app.quit();
                 return;
             }
+            worker.launch();
         }
     };
 #ifdef Q_OS_UNIX

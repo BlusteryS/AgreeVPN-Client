@@ -10,5 +10,6 @@ qmake6 ../AgreeVPN.pro
 make -j"${JOBS:-3}"
 install -m 755 ../platform/linux/install ./install-network
 install -m 644 ../platform/linux/agreevpn.socket ../platform/linux/agreevpn@.service .
-sha256sum agreevpn-helper xray agreevpn.socket agreevpn@.service | sha256sum | cut -c1-64 >network.version
+install -m 755 ../platform/linux/network-version .
+./network-version >network.version
 install -m 755 ../platform/linux/uninstall ./uninstall-network

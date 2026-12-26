@@ -11,11 +11,18 @@ lib=/usr/local/lib/agreevpn
 units=/etc/systemd/system
 install -d -o root -g root -m 755 "$lib"
 stage=$(mktemp -d "$lib/.install.XXXXXXXX")
-trap 'rm -f -- "$stage/agreevpn-helper" "$stage/xray" "$stage/socket" "$stage/service" "$stage/hash"; rmdir "$stage"' EXIT
+trap 'rm -rf -- "$stage"' EXIT
 install -o root -g root -m 755 agreevpn-helper xray "$stage/"
 sed "s/@UID@/$PKEXEC_UID/g" agreevpn.socket >"$stage/socket"
 install -m 644 agreevpn@.service "$stage/service"
-sha256sum agreevpn-helper xray agreevpn.socket agreevpn@.service | sha256sum | cut -c1-64 >"$stage/hash"
+./network-version >"$stage/hash"
+cmp -s "$stage/hash" network.version
+install -d -o root -g root -m 755 "$stage/runtime"
+if [ -d runtime ]; then
+    install -o root -g root -m 644 runtime/*.so* "$stage/runtime/"
+fi
+if [ -d "$lib/runtime" ]; then mv -T "$lib/runtime" "$stage/old"; fi
+mv -T "$stage/runtime" "$lib/runtime"
 mv -T "$stage/agreevpn-helper" "$lib/agreevpn-helper"
 mv -T "$stage/xray" "$lib/xray"
 install -o root -g root -m 644 "$stage/socket" "$units/$name.socket"

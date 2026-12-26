@@ -5,6 +5,7 @@ class Check final : public QObject {
     Q_OBJECT
   private slots:
     void rules();
+    void startup();
     void probe();
     void endpoint();
     void geo();

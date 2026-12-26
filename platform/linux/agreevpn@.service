@@ -1,6 +1,6 @@
 [Unit]
 Description=AgreeVPN tunnel
-After=systemd-resolved.service
+After=network.target
 
 [Service]
 Type=exec
@@ -11,6 +11,7 @@ StandardError=null
 UMask=0077
 RuntimeDirectory=agreevpn-%i
 RuntimeDirectoryMode=0700
+Environment=LD_LIBRARY_PATH=/usr/local/lib/agreevpn/runtime
 Environment=TMPDIR=/run/agreevpn-%i
 CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW
 NoNewPrivileges=yes

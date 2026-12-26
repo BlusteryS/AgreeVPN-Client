@@ -12,5 +12,6 @@ rm -f -- "/etc/systemd/system/$name.socket" "/etc/systemd/system/$name@.service"
 systemctl daemon-reload
 if ! ls "$lib"/agreevpn-*.version >/dev/null 2>&1; then
     rm -f -- "$lib/agreevpn-helper" "$lib/xray"
+    rm -rf -- "$lib/runtime"
     rmdir "$lib"
 fi

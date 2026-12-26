@@ -75,10 +75,22 @@ Backend::Backend() {
             const auto response = peer.readLine().trimmed();
             if (response == "ready")
                 emit running();
+            else if (response == "ready-dns-unmanaged")
+                emit running("Системный DNS не управляется AgreeVPN. Запросы могут идти вне VPN.");
             else if (response == "lost")
                 emit lost();
-            else if (response == "dns-error")
+            else if (response == "error dns-backend" || response == "dns-error")
                 emit failed("Не удалось настроить DNS туннеля.");
+            else if (response == "error ipv6-disabled")
+                emit failed("Не удалось направить активный IPv6 через VPN. Проверьте настройки IPv6.");
+            else if (response == "error tun-permission")
+                emit failed("Системе не хватает прав для настройки TUN. Проверьте разрешения сетевой службы.");
+            else if (response == "error invalid-config")
+                emit failed("Не удалось применить настройки локации и правила маршрутизации.");
+            else if (response == "error core-start")
+                emit failed("Не удалось запустить сетевое ядро.");
+            else if (response == "error core-timeout")
+                emit failed("Сетевое ядро не завершило запуск вовремя.");
             else
                 emit failed("Не удалось запустить TUN. Проверьте сетевую службу.");
         }

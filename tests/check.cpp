@@ -15,6 +15,7 @@
 #include "check.h"
 #include <QDir>
 #include "../platform/desktop/Policy.h"
+#include "../platform/desktop/Startup.h"
 #include <QNetworkProxy>
 
 static QString corePath() {
@@ -56,6 +57,27 @@ void Check::probe() {
     QVERIFY(core.waitForFinished(3000));
 }
 
+void Check::startup() {
+    TunOptions options;
+    const QByteArray ipv6 = "failed to add interface address fd69:6167:7265::1/126";
+    QVERIFY(Startup::failure(ipv6, 1, options).isEmpty());
+    QVERIFY(!options.ipv6 && options.managedDns);
+    QCOMPARE(Startup::failure(ipv6, 1, options), QByteArray("error ipv6-disabled"));
+    const QByteArray dns = "resolvectl dns failed";
+    QCOMPARE(Startup::failure("revert failed; " + dns, 1, options), QByteArray("error dns-backend"));
+    QVERIFY(options.managedDns);
+#ifdef Q_OS_LINUX
+    QVERIFY(Startup::failure(dns, 1, options).isEmpty());
+    QVERIFY(!options.managedDns);
+#endif
+    QCOMPARE(Startup::failure(dns, 1, options), QByteArray("error dns-backend"));
+    options = {};
+    QCOMPARE(Startup::failure("failed to add interface address 172.31.253.1/30: operation not permitted", 1, options),
+             QByteArray("error tun-permission"));
+    QCOMPARE(Startup::failure("invalid", 23, options), QByteArray("error invalid-config"));
+    QVERIFY(options.ipv6 && options.managedDns);
+}
+
 void Check::rules() {
     QByteArray profile = R"([{"remarks":"Авто","dns":{"queryStrategy":"UseIPv4","servers":["1.1.1.1","8.8.8.8"]},"inbounds":[{"protocol":"socks"}],
           "outbounds":[{"tag":"proxy","protocol":"vless","streamSettings":{"network":"raw","security":"reality","realitySettings":{"fingerprint":"chrome","publicKey":"D0zNcM6V7wib7if28fMGU4kVbpBeBMLtC6p0jTYvzAs","serverName":"example.org","shortId":"1234"}},"settings":{"vnext":[{"address":"192.0.2.1","port":443,"users":[{"id":"ba319769-1655-4e84-a037-eaa515d31350","encryption":"none"}]}]}},{"protocol":"freedom","tag":"DIRECT"},{"protocol":"blackhole","tag":"BLOCK"}],
@@ -63,7 +85,19 @@ void Check::rules() {
     auto parsed = Profile::parse(profile);
     QCOMPARE(parsed.size(), 1);
     auto conf = parsed.first().config;
-    auto inbound = conf["inbounds"].toArray();
+    const QJsonObject envelope{{"profile", conf}};
+    const auto managed = QJsonDocument::fromJson(tunnelConfig(envelope)).object();
+    const auto minimal = QJsonDocument::fromJson(tunnelConfig(envelope, {false, false})).object();
+    QVERIFY(!minimal.isEmpty());
+    const auto ipv4 = minimal["inbounds"].toArray().first().toObject()["settings"].toObject();
+    QCOMPARE(ipv4["gateway"].toArray(), QJsonArray{"172.31.253.1/30"});
+    QCOMPARE(ipv4["autoSystemRoutingTable"].toArray(), (QJsonArray{"0.0.0.0/1", "128.0.0.0/1"}));
+    QVERIFY(!ipv4.contains("autoSystemDnsToGateway"));
+    QCOMPARE(minimal["routing"], conf["routing"]);
+    QCOMPARE(minimal["outbounds"], conf["outbounds"]);
+    checkCore(minimal);
+    checkCore(managed);
+    auto inbound = managed["inbounds"].toArray();
     QCOMPARE(inbound.size(), 1);
     QCOMPARE(inbound.first().toObject()["protocol"].toString(), QString("tun"));
     const auto settings = inbound.first().toObject()["settings"].toObject();
@@ -72,12 +106,12 @@ void Check::rules() {
     QVERIFY(settings["autoSystemRoutingTable"].toArray().contains("128.0.0.0/1"));
 #ifdef Q_OS_LINUX
     QVERIFY(settings["autoSystemDnsToGateway"].toBool());
-    const auto first = conf["routing"].toObject()["rules"].toArray().first().toObject();
+    const auto first = managed["routing"].toObject()["rules"].toArray().first().toObject();
     QCOMPARE(first["inboundTag"].toArray().first().toString(), QString("tun-in"));
     QCOMPARE(first["ip"].toArray().first().toString(), QString("172.31.253.2/32"));
     QCOMPARE(first["port"].toString(), QString("53"));
     QCOMPARE(first["network"].toString(), QString("tcp,udp"));
-    const auto dns = conf["outbounds"].toArray().last().toObject();
+    const auto dns = managed["outbounds"].toArray().last().toObject();
     QCOMPARE(dns["protocol"].toString(), QString("dns"));
     QCOMPARE(dns["tag"], first["outboundTag"]);
 #elif defined(Q_OS_WIN)
@@ -88,6 +122,20 @@ void Check::rules() {
     QVERIFY(!settings.contains("autoSystemDnsToGateway"));
     QCOMPARE(settings["autoOutboundsInterface"].toString(), "auto");
 #endif
+    const auto original = QJsonDocument::fromJson(profile).array().first().toObject();
+    QVERIFY(!tunnelConfig({{"profile", QJsonObject{{"inbounds", inbound}, {"outbounds", original["outbounds"]}}}}).isEmpty());
+    auto flat = conf;
+    flat["remarks"] = "Example";
+    const auto flatWire = QJsonDocument(QJsonArray{flat}).toJson(QJsonDocument::Compact);
+    for (const char *host : {"example.org", "2001:db8::1", "192.0.2.1"}) {
+        const auto profiles = Profile::parse(QByteArray(flatWire).replace("192.0.2.1", host));
+        QCOMPARE(profiles.size(), 1);
+        const auto cfg = tunnelConfig({{"profile", profiles.first().config}});
+        QCOMPARE(cfg.isEmpty(), QString(host) == "example.org");
+    }
+    for (const char *bad : {"127.0.0.1", "::1", "0.0.0.0", "224.1.1.1", "host/other", "bad..example",
+                            "fe80::1%eth0", "999.1.1.1", "user@example.org", "https://example.org"})
+        QVERIFY(Profile::parse(QByteArray(flatWire).replace("192.0.2.1", bad)).isEmpty());
     QVERIFY(Profile::parse(profile.replace("geoip:agreevpn", "geoip:other")).isEmpty());
     QVERIFY(!Profile::trusted(QUrl("https://sub.tindapp.com@untrusted.org/")));
     QVERIFY(!Profile::trusted(QUrl("http://sub.tindapp.com/a")));

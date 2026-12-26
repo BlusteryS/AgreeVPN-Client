@@ -44,9 +44,10 @@ Tunnel::Tunnel() {
         }
     });
     connect(&backend, &Backend::failed, this, &Tunnel::fail);
-    connect(&backend, &Backend::running, this, [this] {
+    connect(&backend, &Backend::running, this, [this](const QString &notice) {
         if (state == "off")
             return;
+        warning = notice;
         ready = true;
         clock.stop();
         probe();
@@ -105,6 +106,7 @@ void Tunnel::start(QByteArray data) {
     switching = state == "on";
     cancelProbe();
     error.clear();
+    warning.clear();
     attempts = failures = 0;
     ready = false;
     setState("connecting");
@@ -116,6 +118,7 @@ void Tunnel::stop() {
     clock.stop();
     cancelProbe();
     backend.stop();
+    warning.clear();
     ready = false;
     setState("off");
 }

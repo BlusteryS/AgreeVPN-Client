@@ -34,32 +34,25 @@ QList<GeoAsset> Profile::assets(const QByteArray &header) {
     return files;
 }
 
-#if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)
-// Xray advertises the address immediately after the TUN gateway to systemd-resolved.
-static void routeTunnelDns(QJsonObject &config) {
-    auto routing = config["routing"].toObject();
-    auto rules = routing["rules"].toArray();
-    // The subscription directs private IPs outside the tunnel. This address is internal to Xray.
-    rules.prepend(QJsonObject{{"type", "field"}, {"inboundTag", QJsonArray{"tun-in"}},
-                              {"ip", QJsonArray{"172.31.253.2/32"}}, {"network", "tcp,udp"},
-                              {"port", "53"}, {"outboundTag", "tun-dns"}});
-    routing["rules"] = rules;
-    config["routing"] = routing;
-    auto outputs = config["outbounds"].toArray();
-    outputs.append(QJsonObject{{"tag", "tun-dns"}, {"protocol", "dns"}});
-    config["outbounds"] = outputs;
-}
-#endif
-
-QJsonObject Profile::tun() {
+QJsonObject Profile::tun(TunOptions options) {
     QJsonObject settings{{"mtu", 1400}};
-#ifndef Q_OS_ANDROID
-    settings["gateway"] = QJsonArray{"172.31.253.1/30", "fd69:6167:7265::1/126"};
-    settings["autoSystemRoutingTable"] = QJsonArray{"0.0.0.0/1", "128.0.0.0/1", "::/1", "8000::/1"};
+#ifdef Q_OS_ANDROID
+    Q_UNUSED(options);
+#else
+    QJsonArray gateways{"172.31.253.1/30"};
+    QJsonArray routes{"0.0.0.0/1", "128.0.0.0/1"};
+    if (options.ipv6) {
+        gateways.append("fd69:6167:7265::1/126");
+        routes.append("::/1");
+        routes.append("8000::/1");
+    }
+    settings["gateway"] = gateways;
+    settings["autoSystemRoutingTable"] = routes;
     settings["autoOutboundsInterface"] = "auto";
 #if defined(Q_OS_LINUX)
     settings["name"] = "agreevpn0";
-    settings["autoSystemDnsToGateway"] = true;
+    if (options.managedDns)
+        settings["autoSystemDnsToGateway"] = true;
 #elif defined(Q_OS_WIN)
     settings["name"] = "AgreeVPN";
     settings["dns"] = QJsonArray{"1.1.1.1", "8.8.8.8"};
@@ -73,23 +66,52 @@ QJsonObject Profile::tun() {
         {"sniffing", QJsonObject{{"enabled", true}, {"destOverride", QJsonArray{"http", "tls", "quic"}}}}};
 }
 
-// The subscription endpoint uses Happ's nested VLESS wire format.
-// Xray accepts exactly one endpoint and user per outbound.
-static bool normalizeEndpoint(QJsonObject &out) {
-    auto endpoints = out["settings"].toObject()["vnext"].toArray();
-    if (endpoints.size() != 1)
+bool Profile::usableAddress(const QHostAddress &ip) {
+    if (ip.isNull() || ip.isLoopback() || ip.isMulticast() || ip.isLinkLocal() || !ip.scopeId().isEmpty())
         return false;
-    auto server = endpoints.first().toObject();
-    auto users = server["users"].toArray();
-    if (users.size() != 1)
+    bool v4 = false;
+    const auto addr = ip.toIPv4Address(&v4);
+    return v4 ? addr != 0 && addr != 0xffffffffu : ip != QHostAddress::AnyIPv6;
+}
+
+static bool validHost(const QString &host) {
+    if (host.isEmpty() || host.size() > 253 || host != host.trimmed())
         return false;
-    auto user = users.first().toObject();
-    int port = server["port"].toInt();
-    if (user["id"].toString().isEmpty() || server["address"].toString().isEmpty() || port < 1 || port > 65535)
+    const QHostAddress ip(host);
+    if (!ip.isNull())
+        return Profile::usableAddress(ip);
+    static const QRegularExpression label(R"(\A[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\z)");
+    const auto parts = host.split('.');
+    if (parts.size() < 2 || !parts.last().contains(QRegularExpression("[A-Za-z]")))
         return false;
-    user["address"] = server["address"];
-    user["port"] = port;
-    out["settings"] = user;
+    for (const auto &part : parts)
+        if (!label.match(part).hasMatch())
+            return false;
+    return true;
+}
+
+// Convert one VLESS server and one user to Xray's flat form, preserving stream settings.
+bool Profile::normalizeEndpoint(QJsonObject &out) {
+    auto settings = out["settings"].toObject();
+    if (settings.contains("vnext")) {
+        const auto servers = settings["vnext"].toArray();
+        if (settings.size() != 1 || servers.size() != 1)
+            return false;
+        const auto server = servers.first().toObject();
+        const auto users = server["users"].toArray();
+        if (users.size() != 1)
+            return false;
+        settings = users.first().toObject();
+        if (settings.contains("vnext") || settings.contains("address") || settings.contains("port"))
+            return false;
+        settings["address"] = server["address"];
+        settings["port"] = server["port"];
+    }
+    const int port = settings["port"].toInt();
+    if (settings["id"].toString().trimmed().isEmpty() || !validHost(settings["address"].toString()) ||
+        port < 1 || port > 65535)
+        return false;
+    out["settings"] = settings;
     return true;
 }
 
@@ -128,9 +150,6 @@ QList<Profile> Profile::parse(const QByteArray &bytes) {
         for (const auto &key : {"dns", "routing", "policy", "burstObservatory", "observatory"})
             if (source.contains(key))
                 config[key] = source[key];
-#if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)
-        routeTunnelDns(config);
-#endif
         list.append({name, config});
     }
     return list;
