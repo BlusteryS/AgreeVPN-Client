@@ -25,9 +25,11 @@ for name in agreevpn-helper xray; do
     /usr/bin/ditto "$app/Contents/MacOS/$name" "$helper/MacOS/$name"
 done
 # Argument-free execution without a launchd socket must hit the UID guard.
-status=0
-"$helper/MacOS/agreevpn-helper" || status=$?
-test "$status" = 1
+if lipo "$helper/MacOS/agreevpn-helper" -verify_arch "$(uname -m)"; then
+    status=0
+    "$helper/MacOS/agreevpn-helper" || status=$?
+    test "$status" = 1
+fi
 cp "$scripts"/postinstall "$scripts"/com.tindapp.agreevpn.plist "$stage/scripts/"
 set --
 if [ -n "${INSTALLER_IDENTITY:-}" ]; then set -- --sign "$INSTALLER_IDENTITY"; fi

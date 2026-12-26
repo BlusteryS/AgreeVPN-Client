@@ -6,6 +6,10 @@ on:
   pull_request:
   workflow_dispatch:
     inputs:
+      cross_mac:
+        description: Cross-compile the Apple Silicon package on Intel when ARM runners are unavailable
+        type: boolean
+        default: false
       release:
         description: Optional release tag (v1.2.3). Leave empty for a test build.
         required: false
@@ -15,7 +19,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: build-${{ github.ref }}-${{ inputs.release }}
+  group: build-${{ github.ref }}-${{ inputs.release }}-${{ inputs.cross_mac }}
   cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') && !inputs.release }}
 
 env:
@@ -25,7 +29,7 @@ env:
 jobs:
   build:
     name: ${{ matrix.label }}
-    runs-on: ${{ matrix.runner }}
+    runs-on: ${{ matrix.label == 'macOS-arm64' && inputs.cross_mac && 'macos-15-intel' || matrix.runner }}
     timeout-minutes: 35
     strategy:
       fail-fast: false
@@ -34,8 +38,8 @@ jobs:
           - {label: Linux-x64, runner: ubuntu-24.04, target: linux}
           - {label: Linux-arm64, runner: ubuntu-24.04-arm, target: linux}
           - {label: Windows-x64, runner: windows-2022, target: windows}
-          - {label: macOS-arm64, runner: macos-15, target: macos}
-          - {label: macOS-x64, runner: macos-15-intel, target: macos}
+          - {label: macOS-arm64, runner: macos-15, target: macos, arch: arm64}
+          - {label: macOS-x64, runner: macos-15-intel, target: macos, arch: x86_64}
           - {label: Android-arm64, runner: ubuntu-24.04, target: android, abi: arm64-v8a, qtarch: android_arm64_v8a}
           - {label: Android-x64, runner: ubuntu-24.04, target: android, abi: x86_64, qtarch: android_x86_64}
     steps:
@@ -122,7 +126,7 @@ jobs:
         run: ./platform/windows/build.ps1
       - name: Build and package macOS
         if: matrix.target == 'macos'
-        run: platform/macos/build.sh
+        run: platform/macos/build.sh "${{ matrix.arch }}"
 
       - name: Configure Android emulator acceleration
         if: matrix.label == 'Android-x64'
