@@ -42,7 +42,8 @@ Architecture: $arch
 Version: ${APP_VERSION:-1.0.0}
 Maintainer: AgreeVPN <52814854+BlusteryS@users.noreply.github.com>
 Description: AgreeVPN desktop client
-Depends: libqt6websockets6, libqt6svg6, qt6-qpa-plugins, qt6-wayland, qml6-module-qtquick, qml6-module-qtquick-controls, qml6-module-qtquick-layouts, qml6-module-qtquick-templates, qml6-module-qtquick-window, qml6-module-qtqml-workerscript, libsecret-tools, systemd, pkexec, libnftables1
+Depends: libqt6websockets6, libqt6svg6, qt6-qpa-plugins, qt6-wayland, qml6-module-qtquick, qml6-module-qtquick-controls, qml6-module-qtquick-layouts, qml6-module-qtquick-templates, qml6-module-qtquick-window, qml6-module-qtqml-workerscript, libsecret-tools, systemd, pkexec
+Recommends: libnftables1
 Suggests: systemd-resolved
 CONTROL
 dpkg-deb --root-owner-group --build "$root" "dist/AgreeVPN-Linux-$arch.deb"

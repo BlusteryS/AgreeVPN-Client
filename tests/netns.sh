@@ -42,6 +42,8 @@ trap 'kill "$other" "$http" 2>/dev/null || true' EXIT
 ip link set link0 up
 ip address add 192.0.2.2/24 dev link0
 ip route add default via 192.0.2.1
+# Wait for the isolated HTTP fixture before starting the first TUN request.
+test "$(curl -fs --retry-connrefused --retry 5 --retry-max-time 15 --noproxy '*' http://192.0.2.1:19876/check)" = success
 send() {
   printf '%s' '{"profile":{"log":{"loglevel":"warning"},"dns":{"hosts":{"dns-test.example":"192.0.2.29"},"servers":["1.1.1.1"]},"inbounds":[{"tag":"tun-in","protocol":"tun"}],"outbounds":[{"protocol":"freedom","tag":"DIRECT","settings":{"redirect":"192.0.2.1:19876"}}],"routing":{"rules":[{"type":"field","outboundTag":"DIRECT","ip":["geoip:agreevpn"]},{"type":"field","outboundTag":"DIRECT","domain":["geosite:agreevpn"]}]}},"geoip.dat":"'
   base64 -w0 geoip.dat

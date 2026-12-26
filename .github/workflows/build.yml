@@ -10,6 +10,10 @@ on:
         description: Cross-compile the Apple Silicon package on Intel when ARM runners are unavailable
         type: boolean
         default: false
+      draft:
+        description: Prepare a signed release without triggering client auto-updates
+        type: boolean
+        default: false
       release:
         description: Optional release tag (v1.2.3). Leave empty for a test build.
         required: false
@@ -211,6 +215,9 @@ jobs:
             gh api "repos/$GH_REPO/git/refs" -f ref="refs/tags/$RELEASE_TAG" -f sha="$GITHUB_SHA" --silent
           fi
           gh release create "$RELEASE_TAG" --draft --verify-tag --generate-notes --title "AgreeVPN $RELEASE_TAG" "${files[@]}"
+          if [[ "${{ inputs.draft }}" == "true" ]]; then
+            exit 0
+          fi
           if [[ "$RELEASE_TAG" == *-* ]]; then
             gh release edit "$RELEASE_TAG" --draft=false --prerelease
           else
