@@ -74,8 +74,12 @@ Account::Account() : socket(origin.toString()) {
         delay = qMin(delay * 2, 15000);
     });
     connect(qApp, &QGuiApplication::applicationStateChanged, this, [this](Qt::ApplicationState s) {
-        if (s == Qt::ApplicationActive && page == "code")
+        if (s != Qt::ApplicationActive)
+            return;
+        if (page == "code")
             check();
+        else if (page == "home" && !current.usable())
+            dashboard();
     });
 }
 
@@ -367,6 +371,8 @@ void Account::rejectAccess(QString message) {
 }
 
 void Account::dashboard() {
+    if (page == "home" && !current.usable())
+        clearCache();
     reset(page == "home" && current.usable());
     if (!memberToken.isEmpty()) {
         incoming.label = "Семейный профиль";
@@ -466,6 +472,8 @@ void Account::prepareDatabases() {
 void Account::publish(Snapshot data) {
     const auto saved = QSettings().value("location").toString();
     current = std::move(data);
+    current.subscription.clear();
+    current.routing.clear();
     label = current.label;
     locations.clear();
     index = 0;

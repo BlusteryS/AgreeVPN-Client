@@ -34,7 +34,7 @@ jobs:
           - {label: Linux-x64, runner: ubuntu-24.04, target: linux}
           - {label: Linux-arm64, runner: ubuntu-24.04-arm, target: linux}
           - {label: Windows-x64, runner: windows-2022, target: windows}
-          - {label: macOS-arm64, runner: macos-26, target: macos}
+          - {label: macOS-arm64, runner: macos-15, target: macos}
           - {label: macOS-x64, runner: macos-15-intel, target: macos}
           - {label: Android-arm64, runner: ubuntu-24.04, target: android, abi: arm64-v8a, qtarch: android_arm64_v8a}
           - {label: Android-x64, runner: ubuntu-24.04, target: android, abi: x86_64, qtarch: android_x86_64}
