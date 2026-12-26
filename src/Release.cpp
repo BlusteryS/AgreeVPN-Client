@@ -45,8 +45,6 @@ QString Release::packageName() {
 #elif defined(Q_OS_MACOS)
     return arm ? "AgreeVPN-macOS-arm64.pkg" : "AgreeVPN-macOS-x86_64.pkg";
 #else
-    if (!qEnvironmentVariableIsEmpty("AGREE_APPIMAGE"))
-        return arm ? "AgreeVPN-Linux-aarch64.AppImage" : "AgreeVPN-Linux-x86_64.AppImage";
     const QString arch = arm ? "arm64" : "amd64";
     return "AgreeVPN-Linux-" + arch +
            (QCoreApplication::applicationDirPath() == "/usr/lib/agreevpn" ? ".deb" : ".tar.gz");

@@ -38,4 +38,3 @@ CONTROL
 dpkg-deb --root-owner-group --build "$root" "dist/AgreeVPN-Linux-$arch.deb"
 tar -C "$prefix" -czf "dist/AgreeVPN-Linux-$arch.tar.gz" .
 tar -tzf "dist/AgreeVPN-Linux-$arch.tar.gz" | grep -Fx ./AgreeVPN
-platform/linux/appimage.sh

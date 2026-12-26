@@ -2,5 +2,4 @@
 set -eu
 export LC_ALL=C
 set -- agreevpn-helper xray agreevpn.socket agreevpn@.service
-if [ -d runtime ]; then set -- "$@" runtime/*.so*; fi
 sha256sum "$@" | sha256sum | cut -c1-64

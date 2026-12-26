@@ -14,15 +14,6 @@
 
 namespace {
 #if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)
-QProcessEnvironment hostEnvironment() {
-    auto env = QProcessEnvironment::systemEnvironment();
-    if (env.contains("AGREE_APPIMAGE"))
-        for (auto key : {"APPIMAGE", "APPDIR", "ARGV0", "AGREE_APPIMAGE", "LD_LIBRARY_PATH",
-                         "QT_PLUGIN_PATH", "QML_IMPORT_PATH", "QML2_IMPORT_PATH"})
-            env.remove(key);
-    return env;
-}
-
 bool replaceFile(const QString &source, const QString &path) {
     QFile input(source);
     QSaveFile out(path);
@@ -33,10 +24,7 @@ bool replaceFile(const QString &source, const QString &path) {
         if (block.isEmpty() || out.write(block) != block.size())
             return false;
     }
-    auto permissions = input.permissions();
-    if (source.endsWith(".AppImage"))
-        permissions |= QFile::ExeOwner;
-    return out.setPermissions(permissions) && out.commit();
+    return out.setPermissions(input.permissions()) && out.commit();
 }
 
 bool updatePortable(const QString &archive) {
@@ -78,15 +66,7 @@ void Installer::install(const QString &path) {
         return;
     }
 #elif defined(Q_OS_LINUX)
-    if (path.endsWith(".AppImage")) {
-        const QString app = qEnvironmentVariable("AGREE_APPIMAGE");
-        QFile original(app);
-        if (QDir::isAbsolutePath(app) && original.open(QFile::ReadOnly) &&
-            original.read(11).mid(8) == QByteArray("AI\x02", 3) && replaceFile(path, app)) {
-            restart(app);
-            return;
-        }
-    } else if (path.endsWith(".deb")) {
+    if (path.endsWith(".deb")) {
         installer.start("/usr/bin/pkexec", {"/usr/bin/dpkg", "--install", path});
         return;
     } else if (updatePortable(path)) {
@@ -110,10 +90,5 @@ void Installer::restart(const QString &executable) {
 bool Installer::relaunch() const {
     if (restartPath.isEmpty())
         return true;
-    QProcess next;
-    next.setProgram(restartPath);
-#if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)
-    next.setProcessEnvironment(hostEnvironment());
-#endif
-    return next.startDetached();
+    return QProcess::startDetached(restartPath, QStringList{});
 }
