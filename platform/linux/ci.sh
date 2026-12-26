@@ -8,6 +8,14 @@ platform/linux/build.sh
     python3 ../tests/fixtures.py
     QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software ./check-client
     sudo timeout 65 sh ../tests/netns.sh
+    export XDG_DATA_HOME="$PWD/test data"
+    export XDG_CONFIG_HOME="$PWD/test config"
+    # Stop in the event loop, after launcher registration, without using a desktop session.
+    QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software timeout 3 ./AgreeVPN || test "$?" = 124
+    launcher="$XDG_DATA_HOME/applications/com.tindapp.AgreeVPN.desktop"
+    desktop-file-validate "$launcher"
+    grep -Fx "Exec=\"$PWD/AgreeVPN\"" "$launcher"
+    cmp ../assets/icon.png "$XDG_DATA_HOME/icons/hicolor/64x64/apps/com.tindapp.AgreeVPN.png"
 )
 root=build/deb
 prefix="$root/usr/lib/agreevpn"
@@ -26,6 +34,7 @@ StartupWMClass=AgreeVPN
 Exec=agreevpn
 Categories=Network;
 DESKTOP
+desktop-file-validate "$root/usr/share/applications/com.tindapp.AgreeVPN.desktop"
 arch=$(dpkg --print-architecture)
 cat > "$root/DEBIAN/control" <<CONTROL
 Package: agreevpn

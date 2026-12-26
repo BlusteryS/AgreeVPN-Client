@@ -1,5 +1,7 @@
 #pragma once
+#include <QFile>
 #include <QLibrary>
+#include <QNetworkInterface>
 #include <sys/socket.h>
 #include <unistd.h>
 
@@ -11,6 +13,27 @@ class TunnelDns final {
     QLibrary library{"libnftables.so.1"};
     nft_ctx *context = nullptr;
     void (*release)(nft_ctx *) = nullptr;
+
+    // A loopback stub is a separate process. Its upstream queries need not belong
+    // to the VPN user, and redirecting its loopback source into a TUN breaks replies.
+    static bool hasExternalResolvers(bool ipv6) {
+        QFile file("/etc/resolv.conf");
+        if (!file.open(QFile::ReadOnly))
+            return false;
+        const auto local = QNetworkInterface::allAddresses();
+        bool found = false;
+        for (const auto &line : file.read(65536).split('\n')) {
+            const auto fields = line.simplified().split(' ');
+            if (fields.first() != "nameserver")
+                continue;
+            const QHostAddress ip(QString::fromLatin1(fields.value(1)));
+            if (ip.isNull() || ip.isLoopback() || local.contains(ip) ||
+                (!ipv6 && ip.protocol() == QAbstractSocket::IPv6Protocol))
+                return false;
+            found = true;
+        }
+        return found;
+    }
 
   public:
     TunnelDns() = default;
@@ -44,11 +67,11 @@ class TunnelDns final {
             "add chain inet agreevpn_dns output { type nat hook output priority -101; policy accept; }\n";
         const QByteArray match = "add rule inet agreevpn_dns output meta skuid " +
             QByteArray::number(peer.uid) + " meta l4proto { tcp, udp } th dport 53 meta nfproto ";
-        rules += match + "ipv4 dnat ip to 172.31.253.2\n";
+        rules += match + "ipv4 ip daddr != 127.0.0.0/8 dnat ip to 172.31.253.2\n";
         if (ipv6)
-            rules += match + "ipv6 dnat ip6 to fd69:6167:7265::2\n";
+            rules += match + "ipv6 ip6 daddr != ::1 dnat ip6 to fd69:6167:7265::2\n";
         if (apply(context, rules.constData()) == 0)
-            return true;
+            return hasExternalResolvers(ipv6);
         reset();
         return false;
     }

@@ -6,6 +6,14 @@ if [ "$(id -u)" != 0 ]; then set -- --user --map-root-user; fi
 exec unshare "$@" --mount --net --fork sh -eu <<'NETNS'
 mount --make-rprivate /
 mount -t tmpfs tmpfs /run
+# Set up a DNS fixture exclusively inside the private mount namespace.
+case "$(readlink /etc/resolv.conf || true)" in
+  /run/systemd/resolve/*|../run/systemd/resolve/*)
+    mkdir -p /run/systemd/resolve
+    touch /run/systemd/resolve/stub-resolv.conf /run/systemd/resolve/resolv.conf ;;
+esac
+printf 'nameserver 192.0.2.1\n' > /run/dns-fixture
+mount --bind /run/dns-fixture /etc/resolv.conf
 # Only replace the resolved CLI in this private mount namespace. Xray must
 # validate the DNS route and configure the correct gateway before reporting ready.
 cat >/run/resolvectl <<'RESOLVER'
@@ -106,6 +114,9 @@ pathlib.Path('/run/reject-dns').unlink()
 pathlib.Path('/run/no-resolved').touch()
 exercise([data], managed=False)
 exercise([data], fallback=True)
+pathlib.Path('/run/dns-fixture').write_text('nameserver 127.0.0.1\n')
+exercise([data], fallback=True, managed=False)
+pathlib.Path('/run/dns-fixture').write_text('nameserver 192.0.2.1\n')
 for scope in ['default','all']:
     subprocess.run(['sysctl','-qw',f'net.ipv6.conf.{scope}.disable_ipv6=1'],check=True)
 exercise([data,b'restart\n'], ipv6=False, fallback=True)
