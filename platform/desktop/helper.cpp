@@ -24,6 +24,7 @@
 #include <sys/socket.h>
 #endif
 #ifdef Q_OS_LINUX
+#include "../linux/TunnelDns.h"
 #include <signal.h>
 #include <sys/prctl.h>
 #include <unistd.h>
@@ -31,6 +32,9 @@
 
 class Worker final {
     QTemporaryDir directory;
+#ifdef Q_OS_LINUX
+    TunnelDns dns;
+#endif
     QProcess engine;
     QJsonObject profile;
     TunOptions options;
@@ -50,7 +54,12 @@ class Worker final {
         if (marker >= 0 && startup.indexOf(" started", marker) >= 0 && engine.state() == QProcess::Running) {
             watchdog.stop();
             startup.clear();
-            send(options.managedDns ? "ready" : "ready-dns-unmanaged");
+            bool managed = options.managedDns;
+#ifdef Q_OS_LINUX
+            if (!managed)
+                managed = dns.enable(options.ipv6);
+#endif
+            send(managed ? "ready" : "ready-dns-unmanaged");
         }
     }
 
@@ -64,6 +73,9 @@ class Worker final {
         });
         QObject::connect(&engine, &QProcess::finished, &engine, [this](int code) {
             readDiagnostics();
+#ifdef Q_OS_LINUX
+            dns.reset();
+#endif
             const bool starting = watchdog.isActive();
             watchdog.stop();
             if (restarting)
@@ -96,6 +108,9 @@ class Worker final {
     }
     ~Worker() { shutdown(); }
     void shutdown() {
+#ifdef Q_OS_LINUX
+        dns.reset();
+#endif
         ++generation;
         restarting = true;
         watchdog.stop();

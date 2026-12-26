@@ -32,13 +32,16 @@ inline bool portableSettings(const QJsonValue &item, int depth = 0) {
 }
 
 #if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)
-// Xray advertises the address immediately after the TUN gateway to systemd-resolved.
-inline void routeTunnelDns(QJsonObject &config) {
+// Both Linux DNS backends address the virtual resolver next to the TUN gateway.
+inline void routeTunnelDns(QJsonObject &config, bool ipv6) {
+    QJsonArray targets{"172.31.253.2/32"};
+    if (ipv6)
+        targets.append("fd69:6167:7265::2/128");
     auto routing = config["routing"].toObject();
     auto rules = routing["rules"].toArray();
     // The subscription directs private IPs outside the tunnel. This address is internal to Xray.
     rules.prepend(QJsonObject{{"type", "field"}, {"inboundTag", QJsonArray{"tun-in"}},
-                              {"ip", QJsonArray{"172.31.253.2/32"}}, {"network", "tcp,udp"},
+                              {"ip", targets}, {"network", "tcp,udp"},
                               {"port", "53"}, {"outboundTag", "tun-dns"}});
     routing["rules"] = rules;
     config["routing"] = routing;
@@ -89,8 +92,7 @@ inline QByteArray tunnelConfig(const QJsonObject &envelope, TunOptions options =
     config["outbounds"] = outbounds;
     config["inbounds"] = QJsonArray{Profile::tun(options)};
 #ifdef Q_OS_LINUX
-    if (options.managedDns)
-        routeTunnelDns(config);
+    routeTunnelDns(config, options.ipv6);
 #endif
     config["log"] = QJsonObject{{"loglevel","warning"},{"access","none"}};
     return QJsonDocument(config).toJson(QJsonDocument::Compact);

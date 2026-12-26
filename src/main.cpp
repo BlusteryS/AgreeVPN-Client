@@ -1,3 +1,7 @@
+#include <QtGlobal>
+#if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)
+#include "../platform/linux/DesktopEntry.h"
+#endif
 #include "Account.h"
 #include "Tunnel.h"
 #include "Updater.h"
@@ -24,6 +28,9 @@ int main(int argc, char **argv) {
     lock.setStaleLockTime(0);
     if (!lock.tryLock())
         return 0;
+#if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)
+    DesktopEntry::install();
+#endif
     QQuickStyle::setStyle("Basic");
     Account account;
     Tunnel tunnel;

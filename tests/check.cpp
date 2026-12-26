@@ -97,8 +97,17 @@ void Check::rules() {
     QCOMPARE(ipv4["gateway"].toArray(), QJsonArray{"172.31.253.1/30"});
     QCOMPARE(ipv4["autoSystemRoutingTable"].toArray(), (QJsonArray{"0.0.0.0/1", "128.0.0.0/1"}));
     QVERIFY(!ipv4.contains("autoSystemDnsToGateway"));
+#ifdef Q_OS_LINUX
+    auto fallbackRules = minimal["routing"].toObject()["rules"].toArray();
+    const auto fallbackDns = fallbackRules.takeAt(0).toObject();
+    QCOMPARE(fallbackDns["ip"].toArray(), QJsonArray{"172.31.253.2/32"});
+    QCOMPARE(fallbackDns["outboundTag"].toString(), QString("tun-dns"));
+    QCOMPARE(fallbackRules, conf["routing"].toObject()["rules"].toArray());
+    QCOMPARE(minimal["outbounds"], managed["outbounds"]);
+#else
     QCOMPARE(minimal["routing"], conf["routing"]);
     QCOMPARE(minimal["outbounds"], conf["outbounds"]);
+#endif
     checkCore(minimal);
     checkCore(managed);
     auto inbound = managed["inbounds"].toArray();
@@ -113,6 +122,7 @@ void Check::rules() {
     const auto first = managed["routing"].toObject()["rules"].toArray().first().toObject();
     QCOMPARE(first["inboundTag"].toArray().first().toString(), QString("tun-in"));
     QCOMPARE(first["ip"].toArray().first().toString(), QString("172.31.253.2/32"));
+    QVERIFY(first["ip"].toArray().contains("fd69:6167:7265::2/128"));
     QCOMPARE(first["port"].toString(), QString("53"));
     QCOMPARE(first["network"].toString(), QString("tcp,udp"));
     const auto dns = managed["outbounds"].toArray().last().toObject();
