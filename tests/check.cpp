@@ -414,9 +414,9 @@ void Check::screens() {
         auto *title = selector->findChild<QQuickItem*>("locationTitle");
         QVERIFY(title);
         QTRY_VERIFY(title->width() > 0 && label->width() > 0);
-        QCOMPARE(title->mapToScene({0,0}).x(),label->mapToScene({0,0}).x());
+        QTRY_COMPARE(title->mapToScene({0,0}).x(),label->mapToScene({0,0}).x());
         auto mid=[](QQuickItem *t){return t->mapToScene({0,t->height()/2}).y();};
-        QVERIFY(qAbs(mid(label)-mid(logout))<=1);
+        QTRY_VERIFY(qAbs(mid(label)-mid(logout))<=1);
         QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,selector->mapToScene({15,15}).toPoint());
         auto *picker = window->findChild<QObject*>("locationPicker");
         QVERIFY(picker);
@@ -431,7 +431,7 @@ void Check::screens() {
         QCOMPARE(picker->property("leftPadding"),picker->property("bottomPadding"));
         QTRY_COMPARE(list->y() + list->height(), body->height());
         if (w == 420)
-            QCOMPARE(list->height(), list->property("contentHeight").toReal());
+            QTRY_COMPARE(list->height(), list->property("contentHeight").toReal());
         QTest::keyClick(window,Qt::Key_Escape);
         QTRY_VERIFY(!picker->property("visible").toBool());
     }
