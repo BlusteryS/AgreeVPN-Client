@@ -1,4 +1,5 @@
 #pragma once
+#include "Profile.h"
 #include <QLocalSocket>
 #include <QObject>
 #include <QProcess>
@@ -8,10 +9,10 @@ class Backend final : public QObject {
   public:
     Backend();
     ~Backend() override;
-    void start(QByteArray data);
+    void start(TunnelPayload data);
     void stop();
     void restart();
-    void switchLocation(QByteArray data);
+    void switchLocation(QJsonObject profile);
   signals:
     void running(QString warning = {});
     void lost();

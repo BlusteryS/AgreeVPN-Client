@@ -2,9 +2,7 @@
 #include "Backend.h"
 #include "ConnectionProbe.h"
 #include "EndpointResolver.h"
-#include <QNetworkAccessManager>
-#include <QNetworkReply>
-#include <QPointer>
+#include <QDateTime>
 #include <QTimer>
 
 class Tunnel final : public QObject {
@@ -14,7 +12,7 @@ class Tunnel final : public QObject {
     Q_PROPERTY(QString error MEMBER error NOTIFY changed)
   public:
     Tunnel();
-    void start(QByteArray data);
+    void start(TunnelPayload data);
     Q_INVOKABLE void stop();
   signals:
     void changed();
@@ -24,15 +22,15 @@ class Tunnel final : public QObject {
     Backend backend;
     EndpointResolver resolver;
     bool switching = false;
-    QNetworkAccessManager network;
-    QPointer<QNetworkReply> request;
     QTimer clock;
     QString state = "off", error, warning;
-    int attempts = 0, failures = 0;
+    QDateTime lastSuccess;
+    int attempts = 0;
     bool ready = false;
+    void networkChanged();
+    void waitForNetwork();
     void probe();
     void recover();
     void fail(QString reason);
-    void cancelProbe();
     void setState(QString next);
 };

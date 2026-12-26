@@ -1,5 +1,6 @@
 #include "ConnectionProbe.h"
 #include <QJsonArray>
+#include <QNetworkProxy>
 #include <QTcpServer>
 
 namespace {
@@ -38,4 +39,59 @@ QNetworkRequest ConnectionProbe::request(int attempt) const {
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
     request.setTransferTimeout(7000);
     return request;
+}
+
+ConnectionProbe::ConnectionProbe() {
+    network.setProxy(QNetworkProxy::NoProxy);
+    alternate.setSingleShot(true);
+    deadline.setSingleShot(true);
+    connect(&alternate, &QTimer::timeout, this, [this] { launch(1 - preferred); });
+    connect(&deadline, &QTimer::timeout, this, [this] {
+        cancel();
+        emit finished(false);
+    });
+}
+
+void ConnectionProbe::start() {
+    if (active())
+        return;
+    // Never validate a new route over a socket retained from the previous one.
+    network.clearConnectionCache();
+    alternate.start(1200);
+    deadline.start(10000);
+    launch(preferred);
+}
+
+void ConnectionProbe::cancel() {
+    alternate.stop();
+    deadline.stop();
+    for (auto &reply : replies) {
+        if (auto *r = reply.data()) {
+            reply = nullptr;
+            r->abort();
+        }
+    }
+}
+
+void ConnectionProbe::launch(int index) {
+    auto *r = network.get(request(index));
+    replies[index] = r;
+    connect(r, &QNetworkReply::finished, this, [this, index, r] {
+        r->deleteLater();
+        if (replies[index] != r)
+            return;
+        replies[index] = nullptr;
+        if (r->error() == QNetworkReply::NoError &&
+            r->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() == 204) {
+            preferred = index;
+            cancel();
+            emit finished(true);
+        } else if (alternate.isActive()) {
+            alternate.stop();
+            launch(1 - preferred);
+        } else if (!active()) {
+            deadline.stop();
+            emit finished(false);
+        }
+    });
 }

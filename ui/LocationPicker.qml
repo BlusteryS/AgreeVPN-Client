@@ -83,7 +83,7 @@ Popup {
                         return;
                     account.selected = index;
                     if (tunnel.state === "on")
-                        account.activate(true);
+                        account.activate();
                 }
             }
         }

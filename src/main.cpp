@@ -51,7 +51,7 @@ int main(int argc, char **argv) {
     engine.rootContext()->setContextProperty("account", &account);
     engine.rootContext()->setContextProperty("tunnel", &tunnel);
     QObject::connect(&engine, &QQmlApplicationEngine::quit, &app, &QGuiApplication::quit);
-    QObject::connect(&account, &Account::connectRequested, &tunnel, [&](QByteArray data) {
+    QObject::connect(&account, &Account::connectRequested, &tunnel, [&](TunnelPayload data) {
         updater.check();
         if (!updater.required())
             tunnel.start(std::move(data));

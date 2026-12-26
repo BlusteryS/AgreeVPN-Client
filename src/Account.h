@@ -26,14 +26,13 @@ class Account final : public QObject {
     Q_INVOKABLE void copyCode();
     Q_INVOKABLE void logout();
     Q_INVOKABLE void openAccount();
-    Q_INVOKABLE void activate(bool switching = false);
+    Q_INVOKABLE void activate();
     int selected() const { return index; }
     void choose(int i);
-    QByteArray payload(bool switching = false) const;
   signals:
     void changed();
     void signedOut();
-    void connectRequested(QByteArray payload);
+    void connectRequested(TunnelPayload payload);
 
   private:
     using Handler = std::function<void(QNetworkReply *)>;

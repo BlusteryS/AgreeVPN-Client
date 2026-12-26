@@ -58,20 +58,19 @@ Backend::~Backend() {
     onTunnel = {};
     stop();
 }
-void Backend::start(QByteArray data) {
+void Backend::start(TunnelPayload data) {
     stopping = false;
     ++session;
-    const auto envelope = QJsonDocument::fromJson(data).object();
     const QDir dir(QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation));
     for (auto key : {"geoip.dat", "geosite.dat"}) {
-        auto bytes = QByteArray::fromBase64(envelope[key].toString().toLatin1());
+        const auto bytes = data.databases.takeFirst();
         QSaveFile file(dir.filePath(key));
         if (!file.open(QFile::WriteOnly) || file.write(bytes) != bytes.size() || !file.commit()) {
             emit failed("Не удалось сохранить правила маршрутизации.");
             return;
         }
     }
-    payload = QJsonDocument(envelope["profile"].toObject()).toJson(QJsonDocument::Compact);
+    payload = QJsonDocument(data.profile).toJson(QJsonDocument::Compact);
     runner.setWorkingDirectory(dir.absolutePath());
     auto context = activity();
     QJniEnvironment env;
@@ -139,8 +138,7 @@ void Backend::stop() {
     QJniObject::callStaticMethod<void>("com/tindapp/agreevpn/TunnelService", "stop",
                                      "(Landroid/content/Context;I)V", context.object(), jint(session));
 }
-void Backend::switchLocation(QByteArray data) {
-    auto conf = QJsonDocument::fromJson(data).object()["profile"].toObject();
-    payload = QJsonDocument(conf).toJson(QJsonDocument::Compact);
+void Backend::switchLocation(QJsonObject profile) {
+    payload = QJsonDocument(profile).toJson(QJsonDocument::Compact);
     restart();
 }

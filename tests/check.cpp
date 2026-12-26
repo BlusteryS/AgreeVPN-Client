@@ -20,7 +20,6 @@
 #include <QDir>
 #include "../platform/desktop/Policy.h"
 #include "../platform/desktop/Startup.h"
-#include <QNetworkProxy>
 
 static QString corePath() {
 #ifdef Q_OS_WIN
@@ -42,23 +41,17 @@ void Check::probe() {
         QCOMPARE(request.peerVerifyName(), QString::fromLatin1(request.rawHeader("Host")));
         QVERIFY(!request.peerVerifyName().isEmpty());
     }
-    if (!qEnvironmentVariableIsSet("CHECK_API"))
-        return;
-    QProcess core;
-    core.start(corePath(), {"run", "-config", "stdin:"});
-    core.write(QJsonDocument(conf).toJson());
-    core.closeWriteChannel();
-    QTest::qWait(500);
-    QNetworkAccessManager net;
-    net.setProxy(QNetworkProxy::NoProxy);
-    for (int i : {0, 1}) {
-        auto *reply = net.get(probe.request(i));
-        QTRY_VERIFY_WITH_TIMEOUT(reply->isFinished(), 11000);
-        QVERIFY2(reply->error() == QNetworkReply::NoError, qPrintable(reply->errorString()));
-        QCOMPARE(reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt(), 204);
-    }
-    core.terminate();
-    QVERIFY(core.waitForFinished(3000));
+    // Both loopback reservations are now closed. A cancelled check must not
+    // finish the next check or leave a second retry queued.
+    QSignalSpy results(&probe, &ConnectionProbe::finished);
+    probe.start();
+    probe.cancel();
+    QVERIFY(!probe.active());
+    QCOMPARE(results.count(), 0);
+    probe.start();
+    QTRY_COMPARE_WITH_TIMEOUT(results.count(), 1, 12000);
+    QVERIFY(!results.first().first().toBool());
+    QVERIFY(!probe.active());
 }
 
 void Check::startup() {
@@ -323,30 +316,23 @@ void Check::geo() {
 void Check::endpoint() {
     EndpointResolver resolver;
     QSignalSpy prepared(&resolver, &EndpointResolver::prepared);
-    QByteArray data = R"({"profile":{"outbounds":[{"protocol":"vless","settings":{"address":"192.0.2.1"}}]}})";
-    resolver.prepare(data);
+    QSignalSpy failed(&resolver, &EndpointResolver::failed);
+    const auto direct = QJsonDocument::fromJson(
+        R"({"outbounds":[{"protocol":"vless","settings":{"address":"192.0.2.1"}}]})").object();
+    const QList<QByteArray> databases{"ip", "site"};
+    const auto local = QJsonDocument::fromJson(
+        R"({"outbounds":[{"protocol":"vless","settings":{"address":"localhost"}},{"protocol":"vless","settings":{"address":"LOCALHOST"}}]})").object();
+    resolver.prepare({local, databases});
+    resolver.prepare({direct, databases});
     QCOMPARE(prepared.count(), 1);
-    QCOMPARE(QJsonDocument::fromJson(prepared.takeFirst().first().toByteArray()), QJsonDocument::fromJson(data));
-    if (!qEnvironmentVariableIsSet("CHECK_API"))
-        return;
-    data = R"({"profile":{"outbounds":[{"protocol":"vless","settings":{"address":"cdn.tindapp.com"},"streamSettings":{"tlsSettings":{"serverName":"cdn.tindapp.com"}}}]}})";
-    resolver.prepare(data);
-    QTRY_COMPARE_WITH_TIMEOUT(prepared.count(), 1, 12000);
-    const auto result = QJsonDocument::fromJson(prepared.takeFirst().first().toByteArray()).object();
-    const auto out = result["profile"].toObject()["outbounds"].toArray().first().toObject();
-    QVERIFY(!QHostAddress(out["settings"].toObject()["address"].toString()).isNull());
-    QCOMPARE(out["streamSettings"].toObject()["tlsSettings"].toObject()["serverName"].toString(), "cdn.tindapp.com");
+    const auto payload = prepared.first().first().value<TunnelPayload>();
+    QCOMPARE(payload.profile, direct);
+    QCOMPARE(payload.databases, databases);
+    resolver.prepare({local, databases});
+    QTRY_COMPARE_WITH_TIMEOUT(failed.count(), 1, 3000);
+    QCOMPARE(prepared.count(), 1);
 }
-void Check::challenge() {
-    if (!qEnvironmentVariableIsSet("CHECK_API"))
-        QSKIP("Optional live check");
-    Account client;
-    client.login("vk");
-    QTRY_VERIFY_WITH_TIMEOUT(client.property("page").toString() != "busy", 18000);
-    QCOMPARE(client.property("page").toString(), QString("code"));
-    QCOMPARE(client.property("code").toString().size(), 6);
-    client.cancel();
-}
+
 void Check::links() {
     auto owner = SubscriptionLink::parse("  https://sub.tindapp.com/abcDEFGHij12_-34/\n");
     QVERIFY(owner && !owner->family);
@@ -383,7 +369,7 @@ void Check::screens() {
     auto window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
     QVERIFY(window);
     account.setProperty("page", "login");
-    QTest::qWait(100);
+    QTRY_VERIFY(window->isExposed());
     auto *link = window->findChild<QQuickItem *>("linkLogin");
     QVERIFY(link);
     QVERIFY(link->mapToScene({0, link->height()}).y() <= window->height());
@@ -416,34 +402,25 @@ void Check::screens() {
     account.setProperty("label","Александр");
     account.setProperty("provider", "telegram");
     account.setProperty("code", "123456");
-    for (QString page : {"login", "link", "code", "home", "error"}) {
-        account.setProperty("page", page);
-        QTest::qWait(150);
-        QVERIFY(window->grabWindow().save(page + ".png"));
-        window->resize(340, 480);
-        QTest::qWait(100);
-        QVERIFY(window->grabWindow().save(page + "-compact.png"));
-        window->resize(420, 680);
-    }
     account.setProperty("page","home");
     for (int w: {420,340}) {
         window->resize(w,w==420 ? 680:480);
-        QTest::qWait(150);
+        QTRY_COMPARE(window->width(), w);
+        QCoreApplication::processEvents();
         auto *selector = window->findChild<QQuickItem*>("selector");
         auto *label = window->findChild<QQuickItem*>("accountName");
         auto *logout = window->findChild<QQuickItem*>("logoutLabel");
         QVERIFY(selector && label && logout);
         auto *title = selector->findChild<QQuickItem*>("locationTitle");
         QVERIFY(title);
-        QVERIFY(window->grabWindow().save(QString("profile-%1.png").arg(w)));
+        QTRY_VERIFY(title->width() > 0 && label->width() > 0);
         QCOMPARE(title->mapToScene({0,0}).x(),label->mapToScene({0,0}).x());
         auto mid=[](QQuickItem *t){return t->mapToScene({0,t->height()/2}).y();};
         QVERIFY(qAbs(mid(label)-mid(logout))<=1);
         QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,selector->mapToScene({15,15}).toPoint());
-        QTest::qWait(150);
-        QVERIFY(window->grabWindow().save(QString("picker-%1.png").arg(w)));
         auto *picker = window->findChild<QObject*>("locationPicker");
         QVERIFY(picker);
+        QTRY_VERIFY(picker->property("opened").toBool());
         auto *body = picker->property("contentItem").value<QQuickItem*>();
         QVERIFY(body);
         auto *heading = body->findChild<QQuickItem*>("pickerHeading");
@@ -452,10 +429,11 @@ void Check::screens() {
         auto offset = heading->mapToItem(body, QPointF());
         QVERIFY(qAbs(offset.x()-offset.y()) <= 1);
         QCOMPARE(picker->property("leftPadding"),picker->property("bottomPadding"));
-        QCOMPARE(list->y() + list->height(), body->height());
+        QTRY_COMPARE(list->y() + list->height(), body->height());
         if (w == 420)
             QCOMPARE(list->height(), list->property("contentHeight").toReal());
         QTest::keyClick(window,Qt::Key_Escape);
+        QTRY_VERIFY(!picker->property("visible").toBool());
     }
     for (const auto &error : errors)
         qWarning() << error;

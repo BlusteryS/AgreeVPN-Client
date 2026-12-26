@@ -1,10 +1,8 @@
 #include "EndpointResolver.h"
 #include <QHostInfo>
 #include <QJsonArray>
-#include <QJsonDocument>
-
-#include "Profile.h"
 #include <QNetworkInterface>
+#include <utility>
 
 namespace {
 QHostAddress selectAddress(const QList<QHostAddress> &addresses) {
@@ -27,47 +25,54 @@ QHostAddress selectAddress(const QList<QHostAddress> &addresses) {
 } // namespace
 
 void EndpointResolver::cancel() {
-    if (lookup != -1) {
-        QHostInfo::abortHostLookup(lookup);
-        lookup = -1;
-    }
+    const auto active = std::exchange(lookups, {});
+    pending = {};
+    for (auto id : active.keys())
+        QHostInfo::abortHostLookup(id);
 }
 
-void EndpointResolver::prepare(QByteArray data) {
+void EndpointResolver::prepare(TunnelPayload data) {
     cancel();
-    resolveNext(QJsonDocument::fromJson(data).object());
-}
-
-void EndpointResolver::resolveNext(QJsonObject envelope) {
-    const auto outputs = envelope["profile"].toObject()["outbounds"].toArray();
+    QHash<QString, QList<qsizetype>> names;
+    const auto outputs = data.profile["outbounds"].toArray();
     for (qsizetype i = 0; i < outputs.size(); ++i) {
         const auto out = outputs.at(i).toObject();
         if (out["protocol"] != "vless")
             continue;
-        const QString name = out["settings"].toObject()["address"].toString();
-        if (!QHostAddress(name).isNull())
-            continue;
-        lookup = QHostInfo::lookupHost(name, this, [this, envelope, i](const QHostInfo &result) mutable {
-            if (lookup != result.lookupId())
-                return;
-            lookup = -1;
-            const auto ip = selectAddress(result.addresses());
-            if (!ip.isNull()) {
-                auto profile = envelope["profile"].toObject();
-                auto outputs = profile["outbounds"].toArray();
-                auto out = outputs.at(i).toObject();
-                auto settings = out["settings"].toObject();
-                settings["address"] = ip.toString();
-                out["settings"] = settings;
-                outputs[i] = out;
-                profile["outbounds"] = outputs;
-                envelope["profile"] = profile;
-                resolveNext(std::move(envelope));
-                return;
-            }
-            emit failed("Не удалось определить IP локации. Проверьте подключение к сети.");
-        });
+        const auto name = out["settings"].toObject()["address"].toString();
+        if (QHostAddress(name).isNull())
+            names[name.toLower()].append(i);
+    }
+    if (names.isEmpty()) {
+        emit prepared(std::move(data));
         return;
     }
-    emit prepared(QJsonDocument(envelope).toJson(QJsonDocument::Compact));
+    pending = std::move(data);
+    for (auto it = names.cbegin(); it != names.cend(); ++it) {
+        const auto id = QHostInfo::lookupHost(it.key(), this, &EndpointResolver::resolved);
+        lookups.insert(id, it.value());
+    }
+}
+
+void EndpointResolver::resolved(const QHostInfo &result) {
+    const auto indexes = lookups.take(result.lookupId());
+    if (indexes.isEmpty())
+        return;
+    const auto ip = selectAddress(result.addresses());
+    if (ip.isNull()) {
+        cancel();
+        emit failed("Не удалось определить IP локации. Проверьте подключение к сети.");
+        return;
+    }
+    auto outputs = pending.profile.take("outbounds").toArray();
+    for (const auto i : indexes) {
+        auto out = outputs.at(i).toObject();
+        auto settings = out["settings"].toObject();
+        settings["address"] = ip.toString();
+        out["settings"] = settings;
+        outputs[i] = out;
+    }
+    pending.profile["outbounds"] = outputs;
+    if (lookups.isEmpty())
+        emit prepared(std::exchange(pending, {}));
 }

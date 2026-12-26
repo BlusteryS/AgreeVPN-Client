@@ -1,6 +1,7 @@
 #include "Backend.h"
 #include <QCoreApplication>
 #include <QFile>
+#include <QJsonDocument>
 #include <QNetworkInterface>
 #include <QTimer>
 #ifdef Q_OS_WIN
@@ -67,7 +68,8 @@ Backend::Backend() {
                 emit failed("Не удалось подтвердить сетевую службу.");
             return;
         }
-        peer.write(payload + "\n");
+        payload.append('\n');
+        peer.write(payload);
         payload.clear();
     });
     connect(&peer, &QLocalSocket::readyRead, this, [this] {
@@ -136,9 +138,12 @@ Backend::Backend() {
 
 Backend::~Backend() { stop(); }
 
-void Backend::start(QByteArray data) {
+void Backend::start(TunnelPayload data) {
     stopping = false;
-    payload = std::move(data);
+    QJsonObject envelope{{"profile", data.profile}};
+    for (auto name : {"geoip.dat", "geosite.dat"})
+        envelope[name] = QString::fromLatin1(data.databases.takeFirst().toBase64());
+    payload = QJsonDocument(envelope).toJson(QJsonDocument::Compact);
 #ifdef Q_OS_LINUX
     if (!QFile::exists("/dev/net/tun")) {
         emit failed("В системе недоступен TUN.");
@@ -172,7 +177,7 @@ void Backend::restart() {
     if (!stopping)
         peer.write("restart\n");
 }
-void Backend::switchLocation(QByteArray data) {
+void Backend::switchLocation(QJsonObject profile) {
     if (!stopping)
-        peer.write("switch " + data + "\n");
+        peer.write("switch " + QJsonDocument(QJsonObject{{"profile", profile}}).toJson(QJsonDocument::Compact) + "\n");
 }

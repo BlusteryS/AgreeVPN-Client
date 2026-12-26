@@ -27,3 +27,9 @@ struct Profile {
     static QList<Profile> parse(const QByteArray &subscription);
     static bool trusted(const QUrl &url);
 };
+
+struct TunnelPayload {
+    QJsonObject profile;
+    QList<QByteArray> databases;
+};
+Q_DECLARE_METATYPE(TunnelPayload)

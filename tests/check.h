@@ -12,7 +12,6 @@ class Check final : public QObject {
     void updates();
     void links();
     void screens();
-    void challenge();
   private:
     void checkCore(const QJsonObject &conf);
 };

@@ -499,22 +499,12 @@ void Account::choose(int i) {
     emit changed();
 }
 
-void Account::activate(bool switching) {
-    if (page != "home")
+void Account::activate() {
+    if (page != "home" || index < 0 || index >= current.profiles.size())
         return;
     if (!current.usable()) {
         rejectAccess("Обновите данные подписки.");
         return;
     }
-    emit connectRequested(payload(switching));
-}
-
-QByteArray Account::payload(bool switching) const {
-    if (page != "home" || !current.usable() || index < 0 || index >= current.profiles.size())
-        return {};
-    QJsonObject data{{"profile", current.profiles[index].config}};
-    if (!switching)
-        for (int i = 0; i < current.assets.size(); ++i)
-            data[current.assets[i].name] = QString::fromLatin1(current.databases[i].toBase64());
-    return QJsonDocument(data).toJson(QJsonDocument::Compact);
+    emit connectRequested({current.profiles[index].config, current.databases});
 }

@@ -7,9 +7,14 @@ adb logcat -c
 trap 'adb logcat -d -s AndroidRuntime:E Qt:E QtCore:E qt.qml:E libc:F' ERR
 launch() {
     adb shell am start -W -n "$app/.MainActivity" | grep 'Status: ok'
-    sleep 6
-    adb shell pidof "$app"
-    adb shell dumpsys activity activities | grep -i 'resumed.*com.tindapp.agreevpn'
+    for attempt in {1..20}; do
+        if adb shell dumpsys activity activities | grep -i 'resumed.*com.tindapp.agreevpn'; then
+            adb shell pidof "$app"
+            return
+        fi
+        sleep 0.3
+    done
+    return 1
 }
 launch
 adb shell input keyevent KEYCODE_HOME

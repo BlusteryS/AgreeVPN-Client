@@ -20,12 +20,13 @@
 #include <QTimer>
 #ifdef Q_OS_UNIX
 #include <QSocketNotifier>
+#include <cerrno>
+#include <csignal>
 #include <unistd.h>
 #include <sys/socket.h>
 #endif
 #ifdef Q_OS_LINUX
 #include "../linux/TunnelDns.h"
-#include <signal.h>
 #include <sys/prctl.h>
 #include <unistd.h>
 #endif
@@ -203,12 +204,14 @@ int runSession(QCoreApplication &app, QLocalSocket *pipe) {
 #endif
     QByteArray buffer;
     auto read = [&](QByteArray chunk) {
+        qsizetype start = buffer.size();
         buffer += chunk;
         if (buffer.size() > 48 * 1024 * 1024) {
             app.quit();
             return;
         }
-        while (auto count = buffer.indexOf('\n') + 1) {
+        while (auto count = buffer.indexOf('\n', start) + 1) {
+            start = 0;
             auto line = buffer.left(count - 1);
             buffer.remove(0, count);
             bool accepted =
@@ -234,6 +237,14 @@ int runSession(QCoreApplication &app, QLocalSocket *pipe) {
     };
 #ifdef Q_OS_UNIX
     Q_UNUSED(pipe);
+    // Route service termination through the same cleanup as a closed GUI socket.
+    // Only async-signal-safe operations belong in the handler.
+    std::signal(SIGTERM, [](int) {
+        const int saved = errno;
+        ::shutdown(STDIN_FILENO, SHUT_RD);
+        errno = saved;
+    });
+    std::signal(SIGPIPE, SIG_IGN);
     worker.send = [](QByteArray line) {
         line += '\n';
         if (::write(1, line.data(), line.size()) < 0)
@@ -243,6 +254,8 @@ int runSession(QCoreApplication &app, QLocalSocket *pipe) {
     QObject::connect(&input, &QSocketNotifier::activated, &app, [&] {
         char chunk[65536];
         auto n = ::read(0, chunk, sizeof(chunk));
+        if (n < 0 && (errno == EINTR || errno == EAGAIN))
+            return;
         if (n <= 0)
             app.quit();
         else

@@ -55,8 +55,8 @@ systemd-socket-activate --accept --inetd --listen=/run/control "$PWD/agreevpn-he
 listener=$!
 trap 'kill "$other" "$http" "$listener" 2>/dev/null || true' EXIT
 send > /run/config
-python3 - <<'PYTEST'
-import pathlib, socket, subprocess, time, os
+LISTENER=$listener python3 - <<'PYTEST'
+import pathlib, socket, subprocess, time, os, signal
 data=pathlib.Path('/run/config').read_bytes()
 for _ in range(50):
     if pathlib.Path('/run/control').exists():break
@@ -74,7 +74,7 @@ def query(address, tcp):
         else:
             response = sock.recv(2048)
         assert response[:2] == packet[:2] and socket.inet_aton('192.0.2.29') in response, response
-def exercise(commands, ipv6=True, fallback=False, managed=True):
+def exercise(commands, ipv6=True, fallback=False, managed=True, terminate=None):
     uid = 65534 if fallback else 0
     if uid:
         os.chmod('/run/control', 0o666)
@@ -102,20 +102,27 @@ def exercise(commands, ipv6=True, fallback=False, managed=True):
                         query('2001:db8::1', tcp)
                 os.seteuid(0)
                 print('DNS fallback over TUN OK')
+        if terminate:
+            # The test netns has a private control socket. Only signal its verified helper.
+            pid = int(subprocess.check_output(['pgrep','-P',os.environ['LISTENER'],'-x','agreevpn-helper']))
+            assert pathlib.Path(f'/proc/{pid}/exe').resolve() == pathlib.Path.cwd() / 'agreevpn-helper'
+            os.kill(pid, terminate)
+            assert control.recv(128) == b''
     for _ in range(60):
-        if b'agreevpn0' not in subprocess.check_output(['ip','link']):break
+        if (b'agreevpn0' not in subprocess.check_output(['ip','link']) and
+                b'agreevpn_dns' not in subprocess.check_output(['nft','list','tables'])):break
         time.sleep(.05)
     assert b'link0' in subprocess.check_output(['ip','route','get','203.0.113.1'])
     assert b'agreevpn_dns' not in subprocess.check_output(['nft','list','tables'])
     print('Service exited, routes restored')
 exercise([data,b'restart\n',b'switch '+data])
-exercise([data])
+exercise([data], terminate=signal.SIGTERM)
 pathlib.Path('/run/reject-dns').touch()
 exercise([data], managed=False)
 pathlib.Path('/run/reject-dns').unlink()
 pathlib.Path('/run/no-resolved').touch()
 exercise([data], managed=False)
-exercise([data], fallback=True)
+exercise([data], fallback=True, terminate=signal.SIGKILL)
 pathlib.Path('/run/dns-fixture').write_text('nameserver 127.0.0.1\n')
 exercise([data], fallback=True, managed=False)
 pathlib.Path('/run/dns-fixture').write_text('nameserver 192.0.2.1\n')
