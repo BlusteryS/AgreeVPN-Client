@@ -34,6 +34,7 @@ cp "$scripts"/postinstall "$scripts"/com.tindapp.agreevpn.plist "$stage/scripts/
 set --
 if [ -n "${INSTALLER_IDENTITY:-}" ]; then set -- --sign "$INSTALLER_IDENTITY"; fi
 version=$(/usr/bin/plutil -extract CFBundleVersion raw "$app/Contents/Info.plist")
+printf '%s\n' "$version" > "$helper/network.version"
 /usr/bin/pkgbuild "$@" --root "$stage/root" --scripts "$stage/scripts" --ownership recommended \
     --identifier com.tindapp.agreevpn.network --version "$version" "$stage/Network.pkg"
 mkdir -p "$stage/root/Applications"

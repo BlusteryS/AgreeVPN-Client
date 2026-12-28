@@ -31,12 +31,17 @@ inline bool portableSettings(const QJsonValue &item, int depth = 0) {
     return true;
 }
 
-#if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)
-// Both Linux DNS backends address the virtual resolver next to the TUN gateway.
+#if defined(Q_OS_MACOS) || (defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID))
 inline void routeTunnelDns(QJsonObject &config, bool ipv6) {
+#ifdef Q_OS_MACOS
+    // Darwin assigns .2 to the host. The remote end of the utun pair is .1.
+    Q_UNUSED(ipv6);
+    QJsonArray targets{"172.31.253.1/32"};
+#else
     QJsonArray targets{"172.31.253.2/32"};
     if (ipv6)
         targets.append("fd69:6167:7265::2/128");
+#endif
     auto routing = config["routing"].toObject();
     auto rules = routing["rules"].toArray();
     // The subscription directs private IPs outside the tunnel. This address is internal to Xray.
@@ -91,7 +96,7 @@ inline QByteArray tunnelConfig(const QJsonObject &envelope, TunOptions options =
             return {};
     config["outbounds"] = outbounds;
     config["inbounds"] = QJsonArray{Profile::tun(options)};
-#ifdef Q_OS_LINUX
+#if defined(Q_OS_MACOS) || (defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID))
     routeTunnelDns(config, options.ipv6);
 #endif
     config["log"] = QJsonObject{{"loglevel","warning"},{"access","none"}};

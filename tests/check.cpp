@@ -88,12 +88,20 @@ void Check::rules() {
     QVERIFY(!minimal.isEmpty());
     const auto ipv4 = minimal["inbounds"].toArray().first().toObject()["settings"].toObject();
     QCOMPARE(ipv4["gateway"].toArray(), QJsonArray{"172.31.253.1/30"});
+#ifdef Q_OS_MACOS
+    QCOMPARE(ipv4["autoSystemRoutingTable"].toArray(), QJsonArray{"0.0.0.0/0"});
+#else
     QCOMPARE(ipv4["autoSystemRoutingTable"].toArray(), (QJsonArray{"0.0.0.0/1", "128.0.0.0/1"}));
+#endif
     QVERIFY(!ipv4.contains("autoSystemDnsToGateway"));
-#ifdef Q_OS_LINUX
+#if defined(Q_OS_LINUX) || defined(Q_OS_MACOS)
     auto fallbackRules = minimal["routing"].toObject()["rules"].toArray();
     const auto fallbackDns = fallbackRules.takeAt(0).toObject();
+#ifdef Q_OS_MACOS
+    QCOMPARE(fallbackDns["ip"].toArray(), QJsonArray{"172.31.253.1/32"});
+#else
     QCOMPARE(fallbackDns["ip"].toArray(), QJsonArray{"172.31.253.2/32"});
+#endif
     QCOMPARE(fallbackDns["outboundTag"].toString(), QString("tun-dns"));
     QCOMPARE(fallbackRules, conf["routing"].toObject()["rules"].toArray());
     QCOMPARE(minimal["outbounds"], managed["outbounds"]);
@@ -108,8 +116,14 @@ void Check::rules() {
     QCOMPARE(inbound.first().toObject()["protocol"].toString(), QString("tun"));
     const auto settings = inbound.first().toObject()["settings"].toObject();
     QCOMPARE(settings["mtu"].toInt(), 1400);
+#ifdef Q_OS_MACOS
+    QCOMPARE(settings["autoSystemRoutingTable"].toArray(), (QJsonArray{"0.0.0.0/0", "::/0"}));
+    QCOMPARE(settings["gateway"].toArray(), QJsonArray{"172.31.253.1/30"});
+    QCOMPARE(managed["routing"], minimal["routing"]);
+#else
     QVERIFY(settings["autoSystemRoutingTable"].toArray().contains("0.0.0.0/1"));
     QVERIFY(settings["autoSystemRoutingTable"].toArray().contains("128.0.0.0/1"));
+#endif
 #ifdef Q_OS_LINUX
     QVERIFY(settings["autoSystemDnsToGateway"].toBool());
     const auto first = managed["routing"].toObject()["rules"].toArray().first().toObject();
@@ -128,6 +142,22 @@ void Check::rules() {
 #elif defined(Q_OS_MACOS)
     QVERIFY(!settings.contains("autoSystemDnsToGateway"));
     QCOMPARE(settings["autoOutboundsInterface"].toString(), "auto");
+    if (qEnvironmentVariableIsSet("AGREE_MAC_TUN_TEST")) {
+        // Exercise the real DNS rule without replacing the runner's default routes.
+        auto fixture = managed;
+        auto tun = inbound.first().toObject();
+        auto scoped = settings;
+        scoped["autoSystemRoutingTable"] = QJsonArray{"203.0.113.1/32"};
+        tun["settings"] = scoped;
+        fixture["inbounds"] = QJsonArray{tun};
+        auto dns = fixture["dns"].toObject();
+        dns["hosts"] = QJsonObject{{"dns-test.example", "192.0.2.29"}};
+        fixture["dns"] = dns;
+        QFile file("utun-test.json");
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        const auto data = QJsonDocument(fixture).toJson();
+        QCOMPARE(file.write(data), data.size());
+    }
 #endif
     const auto original = QJsonDocument::fromJson(profile).array().first().toObject();
     QVERIFY(!tunnelConfig({{"profile", QJsonObject{{"inbounds", inbound}, {"outbounds", original["outbounds"]}}}}).isEmpty());

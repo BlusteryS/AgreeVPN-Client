@@ -7,6 +7,7 @@ include(platform/client.pri)
 RESOURCES += app.qrc
 !android:SOURCES += platform/desktop/Backend.cpp
 win32 {
+    RC_ICONS = $$PWD/assets/AgreeVPN.ico
     LIBS += -lshell32 -ladvapi32
 }
 macx {

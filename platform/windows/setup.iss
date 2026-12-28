@@ -3,6 +3,10 @@ AppName=AgreeVPN
 AppVersion={#PackageVersion}
 DefaultDirName={autopf}\AgreeVPN
 DisableDirPage=yes
+DisableProgramGroupPage=yes
+DisableFinishedPage=yes
+SetupIconFile=..\..\assets\AgreeVPN.ico
+ChangesAssociations=yes
 PrivilegesRequired=admin
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
@@ -16,7 +20,10 @@ UninstallDisplayIcon={app}\AgreeVPN.exe
 Source: "..\..\build\package\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
 
 [Icons]
-Name: "{autoprograms}\AgreeVPN"; Filename: "{app}\AgreeVPN.exe"
+Name: "{commonprograms}\AgreeVPN"; Filename: "{app}\AgreeVPN.exe"; WorkingDir: "{app}"; IconFilename: "{app}\AgreeVPN.exe"; AppUserModelID: "com.tindapp.AgreeVPN"
+
+[Run]
+Filename: "{app}\AgreeVPN.exe"; WorkingDir: "{app}"; Flags: nowait runasoriginaluser skipifsilent
 
 [UninstallRun]
 Filename: "{app}\agreevpn-helper.exe"; Parameters: "--stop"; Flags: runhidden waituntilterminated

@@ -40,12 +40,20 @@ QJsonObject Profile::tun(TunOptions options) {
     Q_UNUSED(options);
 #else
     QJsonArray gateways{"172.31.253.1/30"};
+#ifdef Q_OS_MACOS
+    // Darwin's Xray backend expands /0 into protected routes, leaving the
+    // physical default route available for sockets bound to the uplink.
+    QJsonArray routes{"0.0.0.0/0"};
+    if (options.ipv6)
+        routes.append("::/0");
+#else
     QJsonArray routes{"0.0.0.0/1", "128.0.0.0/1"};
     if (options.ipv6) {
         gateways.append("fd69:6167:7265::1/126");
         routes.append("::/1");
         routes.append("8000::/1");
     }
+#endif
     settings["gateway"] = gateways;
     settings["autoSystemRoutingTable"] = routes;
     settings["autoOutboundsInterface"] = "auto";

@@ -35,6 +35,8 @@ class Worker final {
     QTemporaryDir directory;
 #ifdef Q_OS_LINUX
     TunnelDns dns;
+#elif defined(Q_OS_MACOS)
+    Dns dns;
 #endif
     QProcess engine;
     QJsonObject profile;
@@ -59,6 +61,12 @@ class Worker final {
 #ifdef Q_OS_LINUX
             if (!managed)
                 managed = dns.enable(options.ipv6);
+#elif defined(Q_OS_MACOS)
+            if (!dns.enable()) {
+                shutdown();
+                send("error dns-backend");
+                return;
+            }
 #endif
             send(managed ? "ready" : "ready-dns-unmanaged");
         }
@@ -74,7 +82,7 @@ class Worker final {
         });
         QObject::connect(&engine, &QProcess::finished, &engine, [this](int code) {
             readDiagnostics();
-#ifdef Q_OS_LINUX
+#if defined(Q_OS_LINUX) || defined(Q_OS_MACOS)
             dns.reset();
 #endif
             const bool starting = watchdog.isActive();
@@ -109,7 +117,7 @@ class Worker final {
     }
     ~Worker() { shutdown(); }
     void shutdown() {
-#ifdef Q_OS_LINUX
+#if defined(Q_OS_LINUX) || defined(Q_OS_MACOS)
         dns.reset();
 #endif
         ++generation;
@@ -198,10 +206,6 @@ class Worker final {
 
 int runSession(QCoreApplication &app, QLocalSocket *pipe) {
     Worker worker;
-#ifdef Q_OS_MACOS
-    Dns dns;
-    bool dnsEnabled = false;
-#endif
     QByteArray buffer;
     auto read = [&](QByteArray chunk) {
         qsizetype start = buffer.size();
@@ -217,16 +221,6 @@ int runSession(QCoreApplication &app, QLocalSocket *pipe) {
             bool accepted =
                 line == "restart" ||
                 (line.startsWith("switch ") ? worker.switchLocation(line.mid(7)) : worker.init(line));
-#ifdef Q_OS_MACOS
-            if (accepted && !dnsEnabled) {
-                dnsEnabled = dns.enable();
-                if (!dnsEnabled) {
-                    worker.send("error dns-backend");
-                    app.quit();
-                    return;
-                }
-            }
-#endif
             if (!accepted) {
                 worker.send("error invalid-config");
                 app.quit();

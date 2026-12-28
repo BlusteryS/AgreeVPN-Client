@@ -34,7 +34,7 @@ try {
         $env:Path = $oldPath
     }
     $compiler = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6/ISCC.exe'
-    if (-not $env:APP_VERSION) { $env:APP_VERSION = "1.0.0" }
+    if (-not $env:APP_VERSION) { $env:APP_VERSION = "1.1.3" }
     & $compiler "/DPackageVersion=$env:APP_VERSION" ../platform/windows/setup.iss
 } finally {
     Pop-Location
@@ -49,9 +49,19 @@ function Invoke-Installer([string]$Path) {
 }
 
 $folder = Join-Path $env:ProgramFiles 'AgreeVPN'
+$shortcut = Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'AgreeVPN.lnk'
 Invoke-Installer "$PWD/dist/AgreeVPN-Windows-x64.exe"
+if (!(Test-Path -LiteralPath $shortcut)) { throw 'Start menu shortcut is missing' }
+$link = (New-Object -ComObject WScript.Shell).CreateShortcut($shortcut)
+$exe = Join-Path $folder 'AgreeVPN.exe'
+if ($link.TargetPath -ne $exe -or $link.WorkingDirectory -ne $folder) { throw 'Wrong Start menu shortcut' }
+Add-Type -AssemblyName System.Drawing
+$icon = [System.Drawing.Icon]::ExtractAssociatedIcon($exe)
+if (!$icon) { throw 'Missing executable icon' }
+$icon.Dispose()
 if ((Get-Service AgreeVPN).Status -ne 'Running') { throw 'Service is not running' }
 $pipe = [System.IO.Pipes.NamedPipeClientStream]::new('.', 'AgreeVPN.Control', [System.IO.Pipes.PipeDirection]::InOut)
 try { $pipe.Connect(5000) } finally { $pipe.Dispose() }
 Invoke-Installer "$folder/unins000.exe"
+if (Test-Path -LiteralPath $shortcut) { throw 'Start menu shortcut was not removed' }
 if (Get-Service AgreeVPN -ErrorAction SilentlyContinue) { throw 'Service was not removed' }

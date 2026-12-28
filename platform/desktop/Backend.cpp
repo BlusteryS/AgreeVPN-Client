@@ -58,6 +58,12 @@ bool installed() {
     return QFile::exists(endpoint()) && bundled.open(QFile::ReadOnly) && system.open(QFile::ReadOnly)
            && bundled.size() == 65 && bundled.readAll() == system.readAll();
 }
+#elif defined(Q_OS_MACOS)
+bool installed() {
+    QFile version("/Library/PrivilegedHelperTools/AgreeVPN/Contents/network.version");
+    return QFile::exists(endpoint()) && version.open(QFile::ReadOnly) &&
+           version.readLine(64).trimmed() == QCoreApplication::applicationVersion().toUtf8();
+}
 #endif
 }
 
@@ -123,7 +129,7 @@ Backend::Backend() {
     connect(&runner, &QProcess::finished, this, [this](int code) {
         if (stopping)
             return;
-        if (code != 0 || !QFile::exists(endpoint())) {
+        if (code != 0 || !installed()) {
             emit failed("Установите сетевую службу AgreeVPN и подключитесь снова.");
             return;
         }
@@ -160,7 +166,7 @@ void Backend::start(TunnelPayload data) {
     }
 #elif defined(Q_OS_MACOS)
     const auto installer = QCoreApplication::applicationDirPath() + "/../Resources/Network.pkg";
-    if (!QFile::exists(endpoint()) && QFile::exists(installer)) {
+    if (!installed() && QFile::exists(installer)) {
         if (runner.state() == QProcess::NotRunning)
             runner.start("/usr/bin/open", {"-W", installer});
         return;

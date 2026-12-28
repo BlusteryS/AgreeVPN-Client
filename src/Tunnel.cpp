@@ -3,6 +3,10 @@
 #include <QNetworkInformation>
 #include <QNetworkInterface>
 #include <QRandomGenerator>
+#ifdef Q_OS_MACOS
+#include <QNetworkProxy>
+#include <QUdpSocket>
+#endif
 
 namespace {
 bool offline() {
@@ -13,8 +17,30 @@ bool tunReady() {
 #if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)
     auto nic = QNetworkInterface::interfaceFromName("agreevpn0");
     return nic.flags().testFlag(QNetworkInterface::IsUp) && !nic.addressEntries().isEmpty();
-#endif
+#elif defined(Q_OS_MACOS)
+    const QHostAddress local("172.31.253.2");
+    for (const auto &nic : QNetworkInterface::allInterfaces()) {
+        if (!nic.name().startsWith("utun") || !nic.flags().testFlag(QNetworkInterface::IsUp))
+            continue;
+        for (const auto &entry : nic.addressEntries()) {
+            if (entry.ip() != local)
+                continue;
+            // UDP connect selects the source address without transmitting a packet.
+            // Check both halves of IPv4 before accepting a successful web probe.
+            for (const auto &ip : {"1.1.1.1", "149.112.112.112"}) {
+                QUdpSocket route;
+                route.setProxy(QNetworkProxy::NoProxy);
+                route.connectToHost(QHostAddress(ip), 53);
+                if (route.state() != QAbstractSocket::ConnectedState || route.localAddress() != local)
+                    return false;
+            }
+            return true;
+        }
+    }
+    return false;
+#else
     return true;
+#endif
 }
 } // namespace
 Tunnel::Tunnel() {
@@ -71,11 +97,13 @@ Tunnel::Tunnel() {
         }
         if (offline()) {
             waitForNetwork();
-        } else if (state == "retry" || !ready) {
+        } else if (state == "retry") {
             ready = false;
             setState("connecting");
             clock.start(15000);
             backend.restart();
+        } else if (!ready) {
+            recover();
         } else {
             // Wi-Fi may have been lost briefly. Reuse a healthy TUN after wake.
             probe();
@@ -102,7 +130,8 @@ void Tunnel::networkChanged() {
 }
 void Tunnel::waitForNetwork() {
     health.cancel();
-    attempts = 0;
+    // Route changes can briefly report "offline" on every restart. Only a
+    // successful probe or a new connection should replenish the retry budget.
     setState("offline");
     clock.start(15000);
 }
@@ -145,7 +174,10 @@ void Tunnel::recover() {
         return;
     }
     if (attempts >= 4) {
-        fail("Локация не отвечает. Выберите другую и повторите подключение.");
+        if (ready && !tunReady())
+            fail("Не удалось направить трафик через VPN. Отключите другие VPN и повторите подключение.");
+        else
+            fail("Локация не отвечает. Выберите другую и повторите подключение.");
         return;
     }
     setState("retry");

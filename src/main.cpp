@@ -14,8 +14,15 @@
 #include <QQmlContext>
 #include <QQuickStyle>
 #include <QStandardPaths>
+#ifdef Q_OS_WIN
+#include <windows.h>
+#include <shobjidl.h>
+#endif
 
 int main(int argc, char **argv) {
+#ifdef Q_OS_WIN
+    SetCurrentProcessExplicitAppUserModelID(L"com.tindapp.AgreeVPN");
+#endif
     QGuiApplication app(argc, argv);
     app.setApplicationVersion(AGREE_VERSION);
     app.setApplicationName("AgreeVPN");
