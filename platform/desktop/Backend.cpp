@@ -125,20 +125,6 @@ Backend::Backend() {
         if (!stopping && error == QProcess::FailedToStart)
             emit failed("Для установки требуется polkit.");
     });
-#elif defined(Q_OS_MACOS)
-    connect(&runner, &QProcess::finished, this, [this](int code) {
-        if (stopping)
-            return;
-        if (code != 0 || !installed()) {
-            emit failed("Установите сетевую службу AgreeVPN и подключитесь снова.");
-            return;
-        }
-        peer.connectToServer(endpoint());
-    });
-    connect(&runner, &QProcess::errorOccurred, this, [this](auto error) {
-        if (!stopping && error == QProcess::FailedToStart)
-            emit failed("Не удалось открыть установщик сетевой службы.");
-    });
 #endif
 }
 
@@ -165,10 +151,8 @@ void Backend::start(TunnelPayload data) {
         return;
     }
 #elif defined(Q_OS_MACOS)
-    const auto installer = QCoreApplication::applicationDirPath() + "/../Resources/Network.pkg";
-    if (!installed() && QFile::exists(installer)) {
-        if (runner.state() == QProcess::NotRunning)
-            runner.start("/usr/bin/open", {"-W", installer});
+    if (!installed()) {
+        emit failed("Установите AgreeVPN заново из файла PKG, чтобы восстановить сетевую службу.");
         return;
     }
 #endif

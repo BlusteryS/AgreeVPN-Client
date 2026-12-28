@@ -35,21 +35,8 @@ set --
 if [ -n "${INSTALLER_IDENTITY:-}" ]; then set -- --sign "$INSTALLER_IDENTITY"; fi
 version=$(/usr/bin/plutil -extract CFBundleVersion raw "$app/Contents/Info.plist")
 printf '%s\n' "$version" > "$helper/network.version"
-/usr/bin/pkgbuild "$@" --root "$stage/root" --scripts "$stage/scripts" --ownership recommended \
-    --identifier com.tindapp.agreevpn.network --version "$version" "$stage/Network.pkg"
 mkdir -p "$stage/root/Applications"
 /usr/bin/ditto "$app" "$stage/root/Applications/AgreeVPN.app"
 /usr/bin/pkgbuild "$@" --root "$stage/root" --scripts "$stage/scripts" --ownership recommended \
     --identifier com.tindapp.agreevpn --version "$version" \
     "$destination"
-# The disk image supports Finder drag-to-Applications. Include the same
-# privileged service as a separate installer for first connection.
-mkdir "$stage/image"
-drag="$stage/image/AgreeVPN.app"
-/usr/bin/ditto "$app" "$drag"
-mv "$stage/Network.pkg" "$drag/Contents/Resources/Network.pkg"
-ln -s /Applications "$stage/image/Applications"
-/usr/bin/codesign --force --sign - "$drag"
-/usr/bin/codesign --verify --deep --strict "$drag"
-hdiutil create -quiet -volname AgreeVPN -srcfolder "$stage/image" -format UDZO "${destination%.pkg}.dmg"
-hdiutil verify -quiet "${destination%.pkg}.dmg"
