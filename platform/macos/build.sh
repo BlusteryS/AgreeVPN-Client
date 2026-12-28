@@ -8,7 +8,7 @@ mkdir -p dist
 cd build
 qmake ../platform/desktop/helper.pro -o Makefile.helper CONFIG+=release "QMAKE_APPLE_DEVICE_ARCHS=$arch"
 make -f Makefile.helper -j3
-qmake ../AgreeVPN.pro CONFIG+=release "QMAKE_APPLE_DEVICE_ARCHS=$arch" "VERSION=${NUMERIC_VERSION:-1.1.3}"
+qmake ../AgreeVPN.pro CONFIG+=release "QMAKE_APPLE_DEVICE_ARCHS=$arch" "VERSION=${NUMERIC_VERSION:-1.1.4}"
 make -j3
 if [[ "$host" = "$arch" ]]; then
     python3 ../tests/fixtures.py
@@ -45,7 +45,7 @@ for size in 16 32 128 256 512; do
 done
 iconutil -c icns AgreeVPN.iconset -o AgreeVPN.app/Contents/Resources/AgreeVPN.icns
 # qmake can omit CFBundleVersion when the project does not ship a custom plist.
-python3 - "${NUMERIC_VERSION:-1.1.3}" <<'PYTHON'
+python3 - "${NUMERIC_VERSION:-1.1.4}" <<'PYTHON'
 import plistlib, sys
 from pathlib import Path
 path = Path("AgreeVPN.app/Contents/Info.plist")

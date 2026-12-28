@@ -34,7 +34,7 @@ try {
         $env:Path = $oldPath
     }
     $compiler = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6/ISCC.exe'
-    if (-not $env:APP_VERSION) { $env:APP_VERSION = "1.1.3" }
+    if (-not $env:APP_VERSION) { $env:APP_VERSION = "1.1.4" }
     & $compiler "/DPackageVersion=$env:APP_VERSION" ../platform/windows/setup.iss
 } finally {
     Pop-Location

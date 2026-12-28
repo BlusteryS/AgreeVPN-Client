@@ -6,5 +6,5 @@ SOURCES += $$MONO/monocypher.c $$MONO/optional/monocypher-ed25519.c \
            $$SOURCEDIR/Snapshot.cpp $$SOURCEDIR/Release.cpp $$SOURCEDIR/Updater.cpp
 HEADERS += $$SOURCEDIR/Snapshot.h $$SOURCEDIR/Release.h $$SOURCEDIR/Updater.h
 APP_VERSION = $$(NUMERIC_VERSION)
-isEmpty(APP_VERSION): APP_VERSION = 1.1.3
+isEmpty(APP_VERSION): APP_VERSION = 1.1.4
 DEFINES += AGREE_VERSION=\\\"$$APP_VERSION\\\"

@@ -6,14 +6,6 @@ on:
   pull_request:
   workflow_dispatch:
     inputs:
-      cross_mac:
-        description: Cross-compile the Apple Silicon package on Intel when ARM runners are unavailable
-        type: boolean
-        default: false
-      draft:
-        description: Prepare a signed release without triggering client auto-updates
-        type: boolean
-        default: false
       release:
         description: Optional release tag (v1.2.3). Leave empty for a test build.
         required: false
@@ -23,7 +15,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: build-${{ github.ref }}-${{ inputs.release }}-${{ inputs.cross_mac }}
+  group: build-${{ inputs.release || github.ref }}
   cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') && !inputs.release }}
 
 env:
@@ -33,7 +25,7 @@ env:
 jobs:
   build:
     name: ${{ matrix.label }}
-    runs-on: ${{ matrix.label == 'macOS-arm64' && inputs.cross_mac && 'macos-15-intel' || matrix.runner }}
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 35
     strategy:
       fail-fast: false
@@ -42,8 +34,8 @@ jobs:
           - {label: Linux-x64, runner: ubuntu-24.04, target: linux}
           - {label: Linux-arm64, runner: ubuntu-24.04-arm, target: linux}
           - {label: Windows-x64, runner: windows-2022, target: windows}
-          - {label: macOS-arm64, runner: macos-15, target: macos, arch: arm64}
-          - {label: macOS-x64, runner: macos-15-intel, target: macos, arch: x86_64}
+          - {label: macOS-arm64, runner: macos-26, target: macos, arch: arm64}
+          - {label: macOS-x64, runner: macos-26, target: macos, arch: x86_64}
           - {label: Android-arm64, runner: ubuntu-24.04, target: android, abi: arm64-v8a, qtarch: android_arm64_v8a}
           - {label: Android-x64, runner: ubuntu-24.04, target: android, abi: x86_64, qtarch: android_x86_64}
     steps:
@@ -54,13 +46,13 @@ jobs:
       - name: Resolve package version
         shell: bash
         run: |
-          version=1.1.2
+          version=1.1.4
           if [[ -n "$RELEASE_TAG" ]]; then
-            [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$ ]]
+            [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
             version=${RELEASE_TAG#v}
           fi
           echo "APP_VERSION=$version" >> "$GITHUB_ENV"
-          echo "NUMERIC_VERSION=${version%%-*}" >> "$GITHUB_ENV"
+          echo "NUMERIC_VERSION=$version" >> "$GITHUB_ENV"
 
       - name: Restore compiler objects
         if: matrix.target != 'windows'
@@ -130,7 +122,12 @@ jobs:
         run: ./platform/windows/build.ps1
       - name: Build and package macOS
         if: matrix.target == 'macos'
-        run: platform/macos/build.sh "${{ matrix.arch }}"
+        run: |
+          if [[ "${{ matrix.arch }}" == x86_64 && "$(uname -m)" == arm64 ]]; then
+            /usr/bin/arch -x86_64 /bin/bash platform/macos/build.sh x86_64
+          else
+            platform/macos/build.sh "${{ matrix.arch }}"
+          fi
 
       - name: Configure Android emulator acceleration
         if: matrix.label == 'Android-x64'
@@ -190,7 +187,6 @@ jobs:
         working-directory: files
         run: sha256sum AgreeVPN-* > SHA256SUMS
       - name: Sign stable update manifest
-        if: "!contains(env.RELEASE_TAG, '-')"
         working-directory: files
         env:
           UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
@@ -201,25 +197,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$ ]]
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           packages=(AgreeVPN-Windows-x64.exe AgreeVPN-macOS-{arm64,x86_64}.pkg
                     AgreeVPN-Android-{arm64-v8a,x86_64}.apk AgreeVPN-Linux-{amd64,arm64}.{deb,tar.gz})
           for package in "${packages[@]}"; do test -s "$package"; done
           test "$(find . -name 'AgreeVPN-*' -type f | wc -l)" -eq "${#packages[@]}"
-          files=("${packages[@]}" SHA256SUMS)
-          if [[ "$RELEASE_TAG" != *-* ]]; then
-            test -s update.bin
-            files+=(update.bin)
-          fi
+          test -s update.bin
+          files=("${packages[@]}" SHA256SUMS update.bin)
           if [[ "$GITHUB_REF_TYPE" != tag ]]; then
             gh api "repos/$GH_REPO/git/refs" -f ref="refs/tags/$RELEASE_TAG" -f sha="$GITHUB_SHA" --silent
           fi
           gh release create "$RELEASE_TAG" --draft --verify-tag --generate-notes --title "AgreeVPN $RELEASE_TAG" "${files[@]}"
-          if [[ "${{ inputs.draft }}" == "true" ]]; then
-            exit 0
-          fi
-          if [[ "$RELEASE_TAG" == *-* ]]; then
-            gh release edit "$RELEASE_TAG" --draft=false --prerelease
-          else
-            gh release edit "$RELEASE_TAG" --draft=false --latest
-          fi
+          gh release edit "$RELEASE_TAG" --draft=false --latest
